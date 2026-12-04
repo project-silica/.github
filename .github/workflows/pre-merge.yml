@@ -1,6 +1,6 @@
-# Pre-merge check: 5 minutes a job, blocks merge. The fast tier runs as two
+# Pre-merge check: 5 minutes a job, blocks merge. The fast tier runs as three
 # jobs at once (tools/test.sh with SILICA_SHARD: the guests dealt between
-# them, the rest in the first); `pre-merge` is green when both are, and is
+# them, the rest in the first); `pre-merge` is green when all are, and is
 # the check branch protection requires.
 # Format, lint, build, host tests, size and bloat gates, dependency direction,
 # boot smoke test, all through the same tools/ scripts used locally.
@@ -16,11 +16,11 @@ permissions:
   contents: read
 jobs:
   fast:
-    name: fast tier ${{ matrix.shard }}/2
+    name: fast tier ${{ matrix.shard }}/3
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
     # 26.04: its QEMU (10.2) emulates x2APIC and the TSC-deadline timer,
     # which Silica requires; 24.04's QEMU 8.2 does neither under TCG.
     runs-on: ubuntu-26.04
@@ -51,7 +51,7 @@ jobs:
           # Its own limit inside the job's 5 minutes (setup takes about 60 s,
           # saving the cache 15 s), so that a run out of time still saves the
           # cache it built. timeout-minutes counts whole minutes only.
-          SILICA_SHARD='${{ matrix.shard }}/2' timeout --kill-after=5 215 ./tools/test.sh --fast --repo '${{ inputs.repo }}' 2>&1 | tee "$RUNNER_TEMP/test.out" || { rc=$?; [ "$rc" != 124 ] || echo "::error::the fast tier ran out of its 215 s"; grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
+          SILICA_SHARD='${{ matrix.shard }}/3' timeout --kill-after=5 215 ./tools/test.sh --fast --repo '${{ inputs.repo }}' 2>&1 | tee "$RUNNER_TEMP/test.out" || { rc=$?; [ "$rc" != 124 ] || echo "::error::the fast tier ran out of its 215 s"; grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
       - name: dependency direction
         if: steps.paths.outputs.docs != 'true' && matrix.shard == 1
         working-directory: ${{ steps.setup.outputs.ws }}
@@ -78,5 +78,5 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 1
     steps:
-      - name: both jobs of the fast tier passed
+      - name: every job of the fast tier passed
         run: test '${{ needs.fast.result }}' = success
