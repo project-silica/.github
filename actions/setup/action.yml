@@ -8,6 +8,9 @@ inputs:
   repo:
     description: Name of the repository under test (spec, idl, kernel, os, ...)
     required: true
+  part:
+    description: Which of a run's jobs this is (a shard), when its jobs build different things
+    default: 'all'
   deep:
     description: Install the host verifier for the deep tier
     default: 'false'
@@ -125,12 +128,20 @@ runs:
     # never again, and a run that failed or ran out of time saved nothing,
     # so every run rebuilt what had changed since (on 2026-11-26 every
     # pre-merge job ran out of its 5 minutes building).
+    # Each job of a run (`part`: a shard) saves and restores its own: they
+    # build different things (the first lints, builds the host tests and
+    # every arch; the rest the guests they are dealt), and under one key of
+    # the run only the job first to save kept its build, so the first
+    # shard, the last to finish, never kept its own and built it again
+    # every run (system's main ran out of its 215 s three pushes in a row,
+    # 2026-12-04 and 05).
     - id: cache
       uses: actions/cache/restore@v4
       with:
         path: ${{ steps.ws.outputs.ws }}/target/cache
-        key: silica-${{ inputs.repo }}-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: silica-${{ inputs.repo }}-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/rust-toolchain.toml') }}-${{ inputs.part }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: |
+          silica-${{ inputs.repo }}-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/rust-toolchain.toml') }}-${{ inputs.part }}-
           silica-${{ inputs.repo }}-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/rust-toolchain.toml') }}-
           silica-${{ inputs.repo }}-${{ runner.os }}-
     # Cargo judges a build fresh by its sources' times, and a checkout's

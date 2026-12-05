@@ -43,6 +43,7 @@ jobs:
         uses: project-silica/.github/actions/setup@main
         with:
           repo: ${{ inputs.repo }}
+          part: shard${{ matrix.shard }}
       - name: fast tier
         if: steps.paths.outputs.docs != 'true'
         working-directory: ${{ steps.setup.outputs.ws }}
