@@ -119,12 +119,12 @@ runs:
         tc=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' kernel/rust-toolchain.toml)
         rustup toolchain install "$tc" --profile minimal --component rust-src,clippy,rustfmt,miri,llvm-tools
         ./tools/init.sh
-    # The build cache is restored here and saved by the calling workflow's
-    # last step whatever happened (`cache-key`), under a key of its run: a
-    # key of the lock files alone was saved once and never again, and a run
-    # that failed or ran out of time saved nothing, so every run rebuilt
-    # what had changed since (on 2026-11-26 every pre-merge job ran out of
-    # its 5 minutes building).
+    # The build cache is restored here and saved (on main, or by a run that
+    # did not pass) by the calling workflow's last step (`cache-key`),
+    # under a key of its run: a key of the lock files alone was saved once and
+    # never again, and a run that failed or ran out of time saved nothing,
+    # so every run rebuilt what had changed since (on 2026-11-26 every
+    # pre-merge job ran out of its 5 minutes building).
     - id: cache
       uses: actions/cache/restore@v4
       with:
