@@ -135,15 +135,22 @@ runs:
     # shard, the last to finish, never kept its own and built it again
     # every run (system's main ran out of its 215 s three pushes in a row,
     # 2026-12-04 and 05).
+    # Only its own part: GitHub tries every key in the pull request's own
+    # caches before main's, so a fallback to any part restored the one
+    # shard's cache a failed run of the pull request saved into every
+    # other shard (os#70: shard 1 restored shard 2's build and ran out of
+    # its 215 s). The part comes before the lock files' hash so that its
+    # fallbacks are still its own (the third: the key's order before
+    # 2026-12-05, which main's caches still have).
     - id: cache
       uses: actions/cache/restore@v4
       with:
         path: ${{ steps.ws.outputs.ws }}/target/cache
-        key: silica-${{ inputs.repo }}-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/rust-toolchain.toml') }}-${{ inputs.part }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: silica-${{ inputs.repo }}-${{ runner.os }}-${{ inputs.part }}-${{ hashFiles('**/Cargo.lock', '**/rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: |
+          silica-${{ inputs.repo }}-${{ runner.os }}-${{ inputs.part }}-${{ hashFiles('**/Cargo.lock', '**/rust-toolchain.toml') }}-
+          silica-${{ inputs.repo }}-${{ runner.os }}-${{ inputs.part }}-
           silica-${{ inputs.repo }}-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/rust-toolchain.toml') }}-${{ inputs.part }}-
-          silica-${{ inputs.repo }}-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/rust-toolchain.toml') }}-
-          silica-${{ inputs.repo }}-${{ runner.os }}-
     # Cargo judges a build fresh by its sources' times, and a checkout's
     # files are all as new as the checkout, so a restored cache rebuilt
     # every crate (and core, from a toolchain installed anew). The cache
