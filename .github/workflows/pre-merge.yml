@@ -52,7 +52,7 @@ jobs:
           # Its own limit inside the job's 5 minutes (setup takes about 60 s,
           # saving the cache 15 s), so that a run out of time still saves the
           # cache it built. timeout-minutes counts whole minutes only.
-          SILICA_SHARD='${{ matrix.shard }}/4' timeout --kill-after=5 215 ./tools/test.sh --fast --repo '${{ inputs.repo }}' 2>&1 | tee "$RUNNER_TEMP/test.out" || { rc=$?; [ "$rc" != 124 ] || echo "::error::the fast tier ran out of its 215 s"; grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
+          SILICA_SHARD='${{ matrix.shard }}/4' SILICA_CHANGED_BASE='${{ github.event.pull_request.base.sha || '''' }}' timeout --kill-after=5 215 ./tools/test.sh --fast --repo '${{ inputs.repo }}' 2>&1 | tee "$RUNNER_TEMP/test.out" || { rc=$?; [ "$rc" != 124 ] || echo "::error::the fast tier ran out of its 215 s"; grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
       - name: dependency direction
         if: steps.paths.outputs.docs != 'true' && matrix.shard == 1
         working-directory: ${{ steps.setup.outputs.ws }}
