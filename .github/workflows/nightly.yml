@@ -1,36 +1,53 @@
-# Nightly run, on os: tools/test.sh --deep (the full suites plus fuzzing).
-# Never blocks a push; the logs are uploaded as an artifact.
+# Nightly verification on os: split into independent parallel axes so each
+# signal (full x86_64 guests + tools, aarch64 TCG, formal Miri/Loom/Kani,
+# 10-min per-repo fuzzing, and exact instruction-count ratchets) reports
+# clearly and finishes in under an hour instead of one 6-hour serial wall.
 name: nightly
 on:
   workflow_call:
 permissions:
   contents: read
 jobs:
-  deep:
-    # 26.04: its QEMU (10.2) emulates x2APIC and the TSC-deadline timer,
-    # which Silica requires; 24.04's QEMU 8.2 does neither under TCG.
+  full-x86_64:
+    name: full x86_64 guests & tools
     runs-on: ubuntu-26.04
-    timeout-minutes: 360
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - id: setup
         uses: project-silica/.github/actions/setup@main
         with:
           repo: os
-          deep: 'true'
-      - name: Install cargo-fuzz for the deep tier
-        working-directory: ${{ runner.temp }}
-        run: cargo +stable install --locked --version 0.13.2 cargo-fuzz
-      - name: Install the instruction counter's QEMU build headers
-        working-directory: ${{ runner.temp }}
+          part: nightly-x86_64
+      - name: full x86_64 & tool self-tests
+        working-directory: ${{ steps.setup.outputs.ws }}
         run: |
-          sudo apt-get install -y -qq libglib2.0-dev pkg-config
-          if [ ! -f /usr/include/qemu-plugin.h ]; then
-            qemu-system-x86_64 --version | grep -E '^QEMU emulator version 10\.2\.'
-            curl --fail --location --retry 3 -o qemu-plugin.h https://raw.githubusercontent.com/qemu/qemu/v10.2.1/include/qemu/qemu-plugin.h
-            echo "aebc639d01685893a9d71b9ef3afa7ea67e0be6a8959781c4057bd4974d05d4d  qemu-plugin.h" | sha256sum --check
-            sudo install -m 0644 qemu-plugin.h /usr/include/qemu-plugin.h
-          fi
+          set -o pipefail
+          ./tools/test.sh --full --only guests --only tools 2>&1 | tee "$RUNNER_TEMP/test.out" || { grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-nightly-x86_64
+          path: |
+            ${{ steps.setup.outputs.ws }}/target/logs
+            ${{ steps.setup.outputs.ws }}/target/runs/test.*/units.tsv
+      - uses: actions/cache/save@v4
+        if: always() && steps.setup.outputs.cache-key != ''
+        with:
+          path: ${{ steps.setup.outputs.ws }}/target/cache
+          key: ${{ steps.setup.outputs.cache-key }}
+
+  aarch64:
+    name: aarch64 TCG suites
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - id: setup
+        uses: project-silica/.github/actions/setup@main
+        with:
+          repo: os
+          part: nightly-aarch64
       - name: Select ARM firmware for the emulated max CPU
         working-directory: ${{ runner.temp }}
         run: |
@@ -42,23 +59,143 @@ jobs:
           dpkg-deb --extract "$pkg" arm-firmware
           ln -s /usr/share/OVMF arm-firmware/usr/share/OVMF
           echo "SILICA_FW_ROOT=$PWD/arm-firmware" >> "$GITHUB_ENV"
-      - working-directory: ${{ steps.setup.outputs.ws }}
+      - name: aarch64 guest suites
+        working-directory: ${{ steps.setup.outputs.ws }}
         run: |
           set -o pipefail
-          ./tools/test.sh --deep 2>&1 | tee "$RUNNER_TEMP/test.out" || { grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
+          ./tools/test.sh --deep --only aarch64 2>&1 | tee "$RUNNER_TEMP/test.out" || { grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: logs-nightly
+          name: logs-nightly-aarch64
           path: |
             ${{ steps.setup.outputs.ws }}/target/logs
-            ${{ steps.setup.outputs.ws }}/target/fuzz/*/*/build.log
-            ${{ steps.setup.outputs.ws }}/target/fuzz/*/*/run.log
-            ${{ steps.setup.outputs.ws }}/target/runs/bench.*/*.serial
             ${{ steps.setup.outputs.ws }}/target/runs/test.*/units.tsv
-            ${{ steps.setup.outputs.ws }}/target/runs/test.*/named/fast_budget/fastbudget.*/run.log
       - uses: actions/cache/save@v4
         if: always() && steps.setup.outputs.cache-key != ''
         with:
           path: ${{ steps.setup.outputs.ws }}/target/cache
           key: ${{ steps.setup.outputs.cache-key }}
+
+  formal:
+    name: formal (Miri, Loom, Kani)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - id: setup
+        uses: project-silica/.github/actions/setup@main
+        with:
+          repo: os
+          part: nightly-formal
+          deep: 'true'
+      - name: Miri, Loom, and Kani proofs
+        working-directory: ${{ steps.setup.outputs.ws }}
+        run: |
+          set -o pipefail
+          ./tools/test.sh --deep --only formal 2>&1 | tee "$RUNNER_TEMP/test.out" || { grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-nightly-formal
+          path: |
+            ${{ steps.setup.outputs.ws }}/target/logs
+            ${{ steps.setup.outputs.ws }}/target/runs/test.*/units.tsv
+      - uses: actions/cache/save@v4
+        if: always() && steps.setup.outputs.cache-key != ''
+        with:
+          path: ${{ steps.setup.outputs.ws }}/target/cache
+          key: ${{ steps.setup.outputs.cache-key }}
+
+  fuzz:
+    name: fuzz (${{ matrix.repo }})
+    strategy:
+      fail-fast: false
+      matrix:
+        repo: [idl, kernel, system]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - id: setup
+        uses: project-silica/.github/actions/setup@main
+        with:
+          repo: os
+          part: nightly-fuzz-${{ matrix.repo }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-fuzz
+          key: cargo-fuzz-${{ runner.os }}-0.13.2
+      - name: Install cargo-fuzz
+        working-directory: ${{ runner.temp }}
+        run: command -v cargo-fuzz >/dev/null 2>&1 || cargo +stable install --locked --version 0.13.2 cargo-fuzz
+      - name: Fuzz ${{ matrix.repo }} (10 min/target)
+        working-directory: ${{ steps.setup.outputs.ws }}
+        run: |
+          set -o pipefail
+          ./tools/fuzz.sh --repo '${{ matrix.repo }}' --time 600 2>&1 | tee "$RUNNER_TEMP/test.out" || { grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-nightly-fuzz-${{ matrix.repo }}
+          path: |
+            ${{ steps.setup.outputs.ws }}/target/fuzz/*/*/build.log
+            ${{ steps.setup.outputs.ws }}/target/fuzz/*/*/run.log
+      - uses: actions/cache/save@v4
+        if: always() && steps.setup.outputs.cache-key != ''
+        with:
+          path: ${{ steps.setup.outputs.ws }}/target/cache
+          key: ${{ steps.setup.outputs.cache-key }}
+
+  bench-insns:
+    name: instruction-count ratchet
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - id: setup
+        uses: project-silica/.github/actions/setup@main
+        with:
+          repo: os
+          part: nightly-bench
+      - name: Install the instruction counter's QEMU build headers
+        working-directory: ${{ runner.temp }}
+        run: |
+          sudo apt-get install -y -qq libglib2.0-dev pkg-config
+          if [ ! -f /usr/include/qemu-plugin.h ]; then
+            qemu-system-x86_64 --version | grep -E '^QEMU emulator version 10\.2\.'
+            curl --fail --location --retry 3 -o qemu-plugin.h https://raw.githubusercontent.com/qemu/qemu/v10.2.1/include/qemu/qemu-plugin.h
+            echo "aebc639d01685893a9d71b9ef3afa7ea67e0be6a8959781c4057bd4974d05d4d  qemu-plugin.h" | sha256sum --check
+            sudo install -m 0644 qemu-plugin.h /usr/include/qemu-plugin.h
+          fi
+      - name: Instruction-count ratchet
+        working-directory: ${{ steps.setup.outputs.ws }}
+        run: |
+          set -o pipefail
+          ./tools/bench.sh --only insns 2>&1 | tee "$RUNNER_TEMP/test.out" || { grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-nightly-bench
+          path: |
+            ${{ steps.setup.outputs.ws }}/target/runs/bench.*/*.serial
+      - uses: actions/cache/save@v4
+        if: always() && steps.setup.outputs.cache-key != ''
+        with:
+          path: ${{ steps.setup.outputs.ws }}/target/cache
+          key: ${{ steps.setup.outputs.cache-key }}
+
+  nightly:
+    name: nightly summary
+    needs: [full-x86_64, aarch64, formal, fuzz, bench-insns]
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 1
+    steps:
+      - name: every nightly axis passed
+        run: |
+          test '${{ needs.full-x86_64.result }}' = success
+          test '${{ needs.aarch64.result }}' = success
+          test '${{ needs.formal.result }}' = success
+          test '${{ needs.fuzz.result }}' = success
+          test '${{ needs.bench-insns.result }}' = success

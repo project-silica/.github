@@ -80,14 +80,25 @@ runs:
         echo "$sum  actionlint.tar.gz" | sha256sum -c --quiet
         mkdir -p "$HOME/.local/bin" && tar -xzf actionlint.tar.gz -C "$HOME/.local/bin" actionlint
         echo "$HOME/.local/bin" >>"$GITHUB_PATH"
-    - if: inputs.repo == 'kernel' || inputs.deep == 'true' || github.event_name == 'schedule'
+    - id: kani-cache
+      if: (inputs.repo == 'kernel' && (inputs.part == 'all' || inputs.part == 'shard1')) || inputs.deep == 'true'
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/bin/cargo-kani
+          ~/.cargo/bin/kani
+          ~/.kani
+        key: kani-${{ runner.os }}-0.68.0
+    - if: (inputs.repo == 'kernel' && (inputs.part == 'all' || inputs.part == 'shard1')) || inputs.deep == 'true'
       shell: bash
       # The project checkout uses its offline vendor directory. The host
-      # verifier is installed from the registry before building the project.
+      # verifier is installed from the registry once and cached by version.
       working-directory: ${{ runner.temp }}
       run: |
-        cargo +stable install --locked --version 0.68.0 kani-verifier
-        cargo kani setup
+        if ! command -v cargo-kani >/dev/null 2>&1 || [ ! -d "$HOME/.kani" ]; then
+          cargo +stable install --locked --version 0.68.0 kani-verifier
+          cargo kani setup
+        fi
     - shell: bash
       working-directory: ${{ steps.ws.outputs.ws }}
       run: |
