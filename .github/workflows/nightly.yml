@@ -108,11 +108,31 @@ jobs:
           key: ${{ steps.setup.outputs.cache-key }}
 
   fuzz:
-    name: fuzz (${{ matrix.repo }})
+    name: fuzz (${{ matrix.label }})
     strategy:
       fail-fast: false
       matrix:
-        repo: [idl, kernel, system]
+        include:
+          - repo: idl
+            shard: ''
+            label: idl
+            id: idl
+          - repo: kernel
+            shard: ''
+            label: kernel
+            id: kernel
+          - repo: os
+            shard: ''
+            label: os
+            id: os
+          - repo: system
+            shard: '1/2'
+            label: system 1/2
+            id: system-1
+          - repo: system
+            shard: '2/2'
+            label: system 2/2
+            id: system-2
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     steps:
@@ -121,7 +141,7 @@ jobs:
         uses: project-silica/.github/actions/setup@main
         with:
           repo: os
-          part: nightly-fuzz-${{ matrix.repo }}
+          part: nightly-fuzz-${{ matrix.id }}
       - uses: actions/cache@v4
         with:
           path: ~/.cargo/bin/cargo-fuzz
@@ -129,15 +149,19 @@ jobs:
       - name: Install cargo-fuzz
         working-directory: ${{ runner.temp }}
         run: command -v cargo-fuzz >/dev/null 2>&1 || cargo +stable install --locked --version 0.13.2 cargo-fuzz
-      - name: Fuzz ${{ matrix.repo }} (10 min/target)
+      - name: Fuzz ${{ matrix.label }} (10 min/target)
         working-directory: ${{ steps.setup.outputs.ws }}
         run: |
           set -o pipefail
-          ./tools/fuzz.sh --repo '${{ matrix.repo }}' --time 600 2>&1 | tee "$RUNNER_TEMP/test.out" || { grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
+          shard_args=()
+          if [ -n '${{ matrix.shard }}' ]; then
+            shard_args=(--shard '${{ matrix.shard }}')
+          fi
+          ./tools/fuzz.sh --repo '${{ matrix.repo }}' ${shard_args[@]+"${shard_args[@]}"} --time 600 2>&1 | tee "$RUNNER_TEMP/test.out" || { grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: logs-nightly-fuzz-${{ matrix.repo }}
+          name: logs-nightly-fuzz-${{ matrix.id }}
           path: |
             ${{ steps.setup.outputs.ws }}/target/fuzz/*/*/build.log
             ${{ steps.setup.outputs.ws }}/target/fuzz/*/*/run.log

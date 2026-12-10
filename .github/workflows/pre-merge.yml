@@ -1,7 +1,10 @@
-# Pre-merge check: blocks merge. A cheap `changes` job skips the four heavy
-# shards completely on docs-only PRs. Otherwise the fast tier runs across four
-# parallel shards (`tools/test.sh --fast` with SILICA_SHARD, plus impact-scoped
-# PR guests via SILICA_CHANGED_BASE); `pre-merge` is the required branch check.
+# Pre-merge check: blocks merge. A cheap `changes` job routes docs-only PRs to
+# a fast `docs-check` job (doc budgets, retired specs, unsafe allowlist, and
+# no-interpreter invariants) instead of skipping all checks. Otherwise the fast
+# tier runs across four parallel shards (`tools/test.sh --fast` with
+# SILICA_SHARD, plus impact-scoped PR guests via SILICA_CHANGED_BASE, and
+# dependency direction + doc checks on shard 1); `pre-merge` is the required
+# branch check.
 name: pre-merge
 on:
   workflow_call:
@@ -32,6 +35,132 @@ jobs:
             [ -n "$changed" ] && ! grep -qvE '\.md$|^LICENSE' <<<"$changed" && docs=true
           fi
           echo "docs=$docs" >>"$GITHUB_OUTPUT"
+  docs-check:
+    name: docs & invariants
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble workspace
+        env:
+          SILICA_CONTAINED: '1'
+          REPO: ${{ inputs.repo }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          set -euo pipefail
+          ws="$RUNNER_TEMP/workshop"
+          repo="$REPO"
+          branch="$BRANCH"
+          same() { [ -n "$branch" ] && [ "$branch" != main ] && git ls-remote --exit-code --heads "https://github.com/project-silica/$1" "$branch" >/dev/null 2>&1; }
+          take() {
+            if same "$1"; then
+              git clone --quiet --branch "$branch" "https://github.com/project-silica/$1" "$1"
+              echo "docs-check: $1 from its branch $branch"
+            elif [ "$1" = os ]; then
+              git clone --quiet https://github.com/project-silica/os os
+            fi
+          }
+          if [ "$repo" = workshop ]; then
+            cp -a "$GITHUB_WORKSPACE" "$ws"
+          elif same workshop; then
+            git clone --quiet --branch "$branch" https://github.com/project-silica/workshop "$ws"
+            echo "docs-check: workshop from its branch $branch"
+          else
+            git clone --quiet https://github.com/project-silica/workshop "$ws"
+          fi
+          cd "$ws"
+          if [ "$repo" = os ]; then
+            cp -a "$GITHUB_WORKSPACE" os
+          elif [ "$repo" != workshop ]; then
+            take os
+            cp -a "$GITHUB_WORKSPACE" "$repo"
+          else
+            take os
+          fi
+          for d in idl kernel system .github; do
+            [ "$d" = "$repo" ] || take "$d"
+          done
+          ./os/tools/sync.sh
+      - name: Docs line budgets & retired specs
+        working-directory: ${{ runner.temp }}/workshop
+        env:
+          SILICA_CONTAINED: '1'
+        run: ./tools/check-docs.sh
+      - name: Unsafe allowlist & no-interpreter invariants
+        working-directory: ${{ runner.temp }}/workshop
+        run: |
+          set -euo pipefail
+          repos=()
+          while IFS= read -r r; do
+            [ -n "$r" ] && repos+=("$r")
+          done < <(sed -n 's/^\[repos\.\("\{0,1\}\)\([^]"]*\)\1\]$/\2/p' os/manifest.toml; echo os)
+
+          fail=0
+
+          # 1. spec/UNSAFE_MODULES.md allowlist (mirrors suite_unsafe in tools/test.sh).
+          table="spec/UNSAFE_MODULES.md"
+          if [ ! -f "$table" ]; then
+            echo "::error::no $table"
+            fail=1
+          else
+            bad_unsafe=""
+            for r in "${repos[@]}"; do
+              [ -d "$r" ] || continue
+              allowed=()
+              # shellcheck disable=SC2016
+              while IFS= read -r p; do
+                [ -n "$p" ] && allowed+=("$p")
+              done < <(awk -F'|' -v r="$r" '{ gsub(/ /, "", $2) } $2 == r { print $3 }' "$table" | grep -o '`[^`]*`' | tr -d '`' || true)
+              while IFS= read -r f; do
+                rel=${f#"$r"/}
+                ok=0
+                for p in ${allowed[@]+"${allowed[@]}"}; do
+                  case "$rel" in "$p"*) ok=1; break ;; esac
+                done
+                [ "$ok" = 1 ] || bad_unsafe="$bad_unsafe $r/$rel"
+              done < <(grep -rlE --include='*.rs' --exclude-dir=target --exclude-dir=vendor '^[^/]*(unsafe *\{|unsafe impl)' "$r" 2>/dev/null || true)
+            done
+            if [ -n "$bad_unsafe" ]; then
+              echo "::error::unsafe code outside spec/UNSAFE_MODULES.md:$bad_unsafe"
+              fail=1
+            fi
+          fi
+
+          # 2. No disallowed scripting files or commands (mirrors suite_no_python in tools/test.sh).
+          no_py_names='\.(py|pyc|pyo|pyw|pyi|pyz|ipynb)$|(^|/)__pycache__/'
+          no_py_text='pyth[o]n[0-9.]*'
+          skip=""
+          for r in "${repos[@]}"; do skip="$skip|${r//./\\.}"; done
+          bad_py=""
+          for r in . "${repos[@]}"; do
+            [ -d "$r" ] || continue
+            files=()
+            if [ "$r" = . ]; then
+              while IFS= read -r f; do
+                [ -n "$f" ] && files+=("$f")
+              done < <(git ls-files --cached --others --exclude-standard 2>/dev/null | grep -vE '(^|/)vendor/' | grep -vE "^(${skip#|}|tools)(/|\$)" || true)
+            else
+              while IFS= read -r f; do
+                [ -n "$f" ] && files+=("$f")
+              done < <(git -C "$r" ls-files --cached --others --exclude-standard 2>/dev/null | grep -vE '(^|/)vendor/' || true)
+            fi
+            [ "${#files[@]}" -gt 0 ] || continue
+            while IFS= read -r f; do
+              [ -n "$f" ] && bad_py="$bad_py $r/$f"
+            done < <(printf '%s\n' "${files[@]}" | grep -E "$no_py_names" || true)
+            while IFS= read -r f; do
+              [ -n "$f" ] && bad_py="$bad_py $r/$f"
+            done < <(cd "$r" && printf '%s\0' "${files[@]}" | xargs -0 -r grep -lIwE -e "$no_py_text" -- 2>/dev/null || true)
+          done
+          if [ -n "$bad_py" ]; then
+            echo "::error::disallowed interpreter files or references:$bad_py"
+            fail=1
+          fi
+
+          [ "$fail" = 0 ] && echo "DOCS-INVARIANTS: OK"
+          exit "$fail"
   fast:
     name: fast tier ${{ matrix.shard }}/4
     needs: changes
@@ -65,6 +194,10 @@ jobs:
         if: matrix.shard == 1
         working-directory: ${{ steps.setup.outputs.ws }}
         run: ./tools/check-deps.sh
+      - name: docs line budgets & retired specs
+        if: matrix.shard == 1
+        working-directory: ${{ steps.setup.outputs.ws }}
+        run: ./tools/check-docs.sh
       # Main saves its build every run. A pull request restores main's (and
       # keeps it the most recently used), and saves its own only when it did
       # not pass, so a rerun continues from what it built without filling the
@@ -82,7 +215,7 @@ jobs:
             ${{ steps.setup.outputs.ws }}/target/logs
             ${{ steps.setup.outputs.ws }}/target/runs/test.*/units.tsv
   pre-merge:
-    needs: [changes, fast]
+    needs: [changes, docs-check, fast]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 1
@@ -90,4 +223,8 @@ jobs:
       - name: every required pre-merge job passed
         run: |
           test '${{ needs.changes.result }}' = success
-          test '${{ needs.changes.outputs.docs }}' = true -o '${{ needs.fast.result }}' = success
+          if [ '${{ needs.changes.outputs.docs }}' = true ]; then
+            test '${{ needs.docs-check.result }}' = success
+          else
+            test '${{ needs.fast.result }}' = success
+          fi
