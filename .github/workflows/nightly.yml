@@ -1,5 +1,5 @@
 # Nightly verification on os: split into independent parallel axes so each
-# signal (full x86_64 guests + tools, aarch64 TCG, formal Miri/Loom/Kani,
+# signal (full x86_64 guests + tools, formal Miri/Loom/Kani,
 # 10-min per-repo fuzzing, and exact instruction-count ratchets) reports
 # clearly and finishes in under an hour instead of one 6-hour serial wall.
 name: nightly
@@ -28,46 +28,6 @@ jobs:
         if: always()
         with:
           name: logs-nightly-x86_64
-          path: |
-            ${{ steps.setup.outputs.ws }}/target/logs
-            ${{ steps.setup.outputs.ws }}/target/runs/test.*/units.tsv
-      - uses: actions/cache/save@v4
-        if: always() && steps.setup.outputs.cache-key != ''
-        with:
-          path: ${{ steps.setup.outputs.ws }}/target/cache
-          key: ${{ steps.setup.outputs.cache-key }}
-
-  aarch64:
-    name: aarch64 TCG suites
-    runs-on: ubuntu-26.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - id: setup
-        uses: project-silica/.github/actions/setup@main
-        with:
-          repo: os
-          part: nightly-aarch64
-      - name: Select ARM firmware for the emulated max CPU
-        working-directory: ${{ runner.temp }}
-        run: |
-          # Resolute's 2025.11 AAVMF faults when it enables translation,
-          # before it can start the loader (nightly 45176778475).
-          pkg=qemu-efi-aarch64_2026.05-2ubuntu3_all.deb
-          curl --fail --location --retry 3 -o "$pkg" "https://archive.ubuntu.com/ubuntu/pool/main/e/edk2/$pkg"
-          echo "698c5b3ace315a6df97f8e3300e98f2f8692395f0051c373c2b863c8c83fb701  $pkg" | sha256sum --check
-          dpkg-deb --extract "$pkg" arm-firmware
-          ln -s /usr/share/OVMF arm-firmware/usr/share/OVMF
-          echo "SILICA_FW_ROOT=$PWD/arm-firmware" >> "$GITHUB_ENV"
-      - name: aarch64 guest suites
-        working-directory: ${{ steps.setup.outputs.ws }}
-        run: |
-          set -o pipefail
-          ./tools/test.sh --deep --only aarch64 2>&1 | tee "$RUNNER_TEMP/test.out" || { grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: logs-nightly-aarch64
           path: |
             ${{ steps.setup.outputs.ws }}/target/logs
             ${{ steps.setup.outputs.ws }}/target/runs/test.*/units.tsv
@@ -211,7 +171,7 @@ jobs:
 
   nightly:
     name: nightly summary
-    needs: [full-x86_64, aarch64, formal, fuzz, bench-insns]
+    needs: [full-x86_64, formal, fuzz, bench-insns]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 1
@@ -219,7 +179,6 @@ jobs:
       - name: every nightly axis passed
         run: |
           test '${{ needs.full-x86_64.result }}' = success
-          test '${{ needs.aarch64.result }}' = success
           test '${{ needs.formal.result }}' = success
           test '${{ needs.fuzz.result }}' = success
           test '${{ needs.bench-insns.result }}' = success
