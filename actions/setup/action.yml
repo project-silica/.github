@@ -37,7 +37,7 @@ runs:
     - uses: actions/cache@v4
       with:
         path: ${{ runner.temp }}/apt-archives
-        key: apt-${{ runner.os }}-qemu-v3
+        key: apt-${{ runner.os }}-qemu-v4
     - shell: bash
       run: |
         set -euo pipefail
@@ -56,7 +56,7 @@ runs:
         sudo apt-get update -qq "${net[@]}"
         echo "setup: package index in $((SECONDS - t0)) s"
         t1=$SECONDS
-        sudo apt-get install -y -qq "${net[@]}" -o "Dir::Cache::Archives=$a" acl jq qemu-system-x86 qemu-system-arm ovmf qemu-efi-aarch64 mtools socat swtpm dosfstools exfatprogs e2fsprogs xorriso clang >/dev/null
+        sudo apt-get install -y -qq "${net[@]}" -o "Dir::Cache::Archives=$a" acl jq qemu-system-x86 qemu-system-gui qemu-system-arm ovmf qemu-efi-aarch64 mtools socat swtpm dosfstools exfatprogs e2fsprogs xorriso clang >/dev/null
         sudo chown -R "$(id -un)" "$a"
         echo "setup: packages in $((SECONDS - t1)) s ($(ls "$a"/*.deb 2>/dev/null | wc -l) kept)"
         if [ -c /dev/kvm ] && [ ! -w /dev/kvm ]; then
