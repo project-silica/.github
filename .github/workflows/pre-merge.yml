@@ -177,13 +177,24 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # A change to this repository is checked with its own setup action,
+      # so a fix to the action can pass its own check; every other
+      # repository takes the one on main. Both prepare the workspace at
+      # runner.temp/workshop.
       - id: setup
+        if: inputs.repo != '.github'
         uses: project-silica/.github/actions/setup@main
         with:
           repo: ${{ inputs.repo }}
           part: shard${{ matrix.shard }}
+      - id: setup-self
+        if: inputs.repo == '.github'
+        uses: ./actions/setup
+        with:
+          repo: ${{ inputs.repo }}
+          part: shard${{ matrix.shard }}
       - name: fast tier
-        working-directory: ${{ steps.setup.outputs.ws }}
+        working-directory: ${{ runner.temp }}/workshop
         run: |
           set -o pipefail
           # Leave headroom inside the 10-minute job for setup (~60 s) and cache
@@ -192,28 +203,28 @@ jobs:
           SILICA_SHARD='${{ matrix.shard }}/4' SILICA_CHANGED_BASE='${{ github.event.pull_request.base.sha || '''' }}' timeout --kill-after=5 480 ./tools/test.sh --fast --repo '${{ inputs.repo }}' 2>&1 | tee "$RUNNER_TEMP/test.out" || { rc=$?; [ "$rc" != 124 ] || echo "::error::the fast tier ran out of its 480 s"; grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
       - name: dependency direction
         if: matrix.shard == 1
-        working-directory: ${{ steps.setup.outputs.ws }}
+        working-directory: ${{ runner.temp }}/workshop
         run: ./tools/check-deps.sh
       - name: docs line budgets & retired specs
         if: matrix.shard == 1
-        working-directory: ${{ steps.setup.outputs.ws }}
+        working-directory: ${{ runner.temp }}/workshop
         run: ./tools/check-docs.sh
       # Main saves its build every run. A pull request restores main's (and
       # keeps it the most recently used), and saves its own only when it did
       # not pass, so a rerun continues from what it built without filling the
       # repository's 10 GB cache budget.
       - uses: actions/cache/save@v4
-        if: always() && steps.setup.outputs.cache-key != '' && (github.ref == 'refs/heads/main' || failure() || cancelled())
+        if: always() && (steps.setup.outputs.cache-key || steps.setup-self.outputs.cache-key) != '' && (github.ref == 'refs/heads/main' || failure() || cancelled())
         with:
-          path: ${{ steps.setup.outputs.ws }}/target/cache
-          key: ${{ steps.setup.outputs.cache-key }}
+          path: ${{ runner.temp }}/workshop/target/cache
+          key: ${{ steps.setup.outputs.cache-key || steps.setup-self.outputs.cache-key }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: logs-pre-merge-${{ inputs.repo }}-${{ matrix.shard }}
           path: |
-            ${{ steps.setup.outputs.ws }}/target/logs
-            ${{ steps.setup.outputs.ws }}/target/runs/test.*/units.tsv
+            ${{ runner.temp }}/workshop/target/logs
+            ${{ runner.temp }}/workshop/target/runs/test.*/units.tsv
   pre-merge:
     needs: [changes, docs-check, fast]
     if: always()

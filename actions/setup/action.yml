@@ -120,6 +120,14 @@ runs:
             git clone --quiet https://github.com/project-silica/os os
           fi
         }
+        # The workshop (spec/, docs/) as well: a change to a rule the tools
+        # check (os) and to the docs it checks (workshop) is one branch, and
+        # its checks must see both sides of it.
+        if same workshop; then
+          git fetch --quiet --depth 1 origin "refs/heads/$branch"
+          git checkout --quiet FETCH_HEAD
+          echo "setup: workshop from its branch $branch"
+        fi
         if [ "$repo" = os ]; then
           cp -a "$GITHUB_WORKSPACE" os
         else
