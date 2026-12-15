@@ -32,6 +32,39 @@ copy() {
 ls "$ROOT"/.github/workflows/*.yml >/dev/null 2>&1 || bad "no workflows under .github/workflows"
 copy "$TMP/real"
 out=$(lint "$TMP/real") || bad "actionlint: $(head -n 1 <<<"$out")"
+
+# actionlint checks expressions before expansion. Keep event data out of
+# shell source and exercise the actual fast step with and without a PR base.
+step=$(awk '
+  /^      - name: fast tier$/ { step=1; next }
+  step && /^      - / { exit }
+  step { print }
+' "$ROOT/.github/workflows/pre-merge.yml")
+fast=${step#*'run: |'}
+grep -Fxq "          SILICA_CHANGED_BASE: \${{ github.event.pull_request.base.sha }}" <<<"$step" ||
+  bad "only the PR base may scope fast guest selection"
+if [[ -z $fast || $fast == *"\${{"* ]]; then
+  bad "fast tier must use a static shell script with step env inputs"
+else
+  mkdir -p "$TMP/probe/tools"
+  cat >"$TMP/probe/tools/test.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$SILICA_SHARD|$SILICA_CHANGED_BASE|$*"
+exit "$PROBE_STATUS"
+EOF
+  chmod +x "$TMP/probe/tools/test.sh"
+  probe() (
+    cd "$TMP/probe" || exit 1
+    export RUNNER_TEMP="$TMP" SILICA_SHARD=2/4 SILICA_CHANGED_BASE="$1" REPO=system PROBE_STATUS="$2"
+    bash -e -c "$fast"
+  )
+  for base in '' 0123456789abcdef0123456789abcdef01234567; do
+    out=$(probe "$base" 0) && [ "$out" = "2/4|$base|--fast --repo system" ] || bad "fast tier lost its inputs (base=$base)"
+  done
+  probe '' 7 >/dev/null
+  [ "$?" = 7 ] || bad "fast tier lost the failing test status on push"
+fi
+
 for a in "$ROOT"/actions/*/; do
   a=$(basename "$a")
   grep -qE "uses: \\./actions/$a\$" "$TMP"/real/.github/workflows/*.yml || bad "actions/$a is used by no workflow, so nothing checks it"
