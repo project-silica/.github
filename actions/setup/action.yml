@@ -101,16 +101,19 @@ runs:
         fi
     - shell: bash
       working-directory: ${{ steps.ws.outputs.ws }}
+      env:
+        REPO: ${{ inputs.repo }}
+        BRANCH: ${{ github.head_ref || github.ref_name }}
       run: |
         set -euo pipefail
-        repo='${{ inputs.repo }}'
+        repo="$REPO"
         # A change that spans repositories is pushed as one branch name in
         # each; its checks take the other repositories from that branch
         # where it exists, and from os's pins elsewhere (sync.sh leaves a
         # clone already there on its branch). Without this, a protocol
         # change and its first user could only pass once the other had
         # merged.
-        branch='${{ github.head_ref || github.ref_name }}'
+        branch="$BRANCH"
         same() { [ -n "$branch" ] && [ "$branch" != main ] && git ls-remote --exit-code --heads "https://github.com/project-silica/$1" "$branch" >/dev/null 2>&1; }
         take() {
           if same "$1"; then

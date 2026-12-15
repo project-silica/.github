@@ -27,11 +27,12 @@ jobs:
           fetch-depth: 0
       - id: paths
         shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          base=${{ github.event.pull_request.base.sha || github.event.before || '' }}
           docs=false
-          if [ -n "$base" ] && git cat-file -e "$base" 2>/dev/null; then
-            changed=$(git diff --name-only "$base" HEAD)
+          if [ -n "$BASE" ] && git cat-file -e "$BASE" 2>/dev/null; then
+            changed=$(git diff --name-only "$BASE" HEAD)
             [ -n "$changed" ] && ! grep -qvE '\.md$|^LICENSE' <<<"$changed" && docs=true
           fi
           echo "docs=$docs" >>"$GITHUB_OUTPUT"
@@ -195,12 +196,23 @@ jobs:
           part: shard${{ matrix.shard }}
       - name: fast tier
         working-directory: ${{ runner.temp }}/workshop
+        env:
+          REPO: ${{ inputs.repo }}
+          SILICA_SHARD: ${{ matrix.shard }}/4
+          # Only PRs scope guest selection. A missing property resolves to
+          # an empty string, so pushes and merge groups run the full tier.
+          SILICA_CHANGED_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -o pipefail
           # Leave headroom inside the 10-minute job for setup (~60 s) and cache
           # save (~15 s) so a cold shared-crate build finishes cleanly instead
           # of flaking on an artificial cliff.
-          SILICA_SHARD='${{ matrix.shard }}/4' SILICA_CHANGED_BASE='${{ github.event.pull_request.base.sha || '''' }}' timeout --kill-after=5 480 ./tools/test.sh --fast --repo '${{ inputs.repo }}' 2>&1 | tee "$RUNNER_TEMP/test.out" || { rc=$?; [ "$rc" != 124 ] || echo "::error::the fast tier ran out of its 480 s"; grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
+          timeout --kill-after=5 480 ./tools/test.sh --fast --repo "$REPO" 2>&1 | tee "$RUNNER_TEMP/test.out" || {
+            rc=$?
+            [ "$rc" != 124 ] || echo "::error::the fast tier ran out of its 480 s"
+            grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/" || true
+            exit "$rc"
+          }
       - name: dependency direction
         if: matrix.shard == 1
         working-directory: ${{ runner.temp }}/workshop
