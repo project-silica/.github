@@ -71,25 +71,39 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        # Changes to /dev/kvm can remove a named ACL while a guest is
-        # running. Use the owning group only for guest commands. Never
-        # change the device, seat rules or the runner account.
-        runner=(sudo -n -u "$(id -un)" -g kvm --)
-        test "$(id -u)" != 0
-        test "$("${runner[@]}" id -u)" = "$(id -u)"
-        test "$("${runner[@]}" id -g)" = "$(stat -c %g /dev/kvm)"
+        # Hosted jobs run alone on ephemeral machines. A session ACL on
+        # /dev/kvm can disappear on a device change. Make this job's UID
+        # the owner for the machine's lifetime, keeping the device private
+        # to it and the existing kvm group. No test runs through sudo.
+        uid=$(id -u)
+        test "$uid" != 0
+        test -c /dev/kvm
+        rule=/run/udev/rules.d/99-silica-kvm.rules
+        sudo mkdir -p /run/udev/rules.d
+        printf 'SUBSYSTEM=="misc", KERNEL=="kvm", OWNER:="%s", MODE:="0660"\n' "$uid" | sudo tee "$rule"
+        sudo udevadm verify "$rule"
+        sudo udevadm control --reload
+        sudo udevadm trigger --action=change --settle /dev/kvm
+        check_device() {
+          stat -c 'setup: %n %U:%G %a' /dev/kvm
+          test "$(stat -c %u /dev/kvm)" = "$uid"
+          test -r /dev/kvm
+          test -w /dev/kvm
+        }
+        check_device
         # Exercise overlapping opens and a subsequent open after the
         # devices settle. Every child must have run successfully.
         for count in 4 1; do
           pids=()
           for ((i=0; i<count; i++)); do
-            "${runner[@]}" qemu-system-amd64 -nodefaults -display none -machine q35,accel=kvm -cpu host -S -monitor stdio <<<quit &
+            qemu-system-amd64 -nodefaults -display none -machine q35,accel=kvm -cpu host -S -monitor stdio <<<quit &
             pids+=("$!")
           done
           for pid in "${pids[@]}"; do wait "$pid"; done
           sudo udevadm settle --timeout=10
+          check_device
         done
-        echo "setup: KVM verified as $(id -un) with group kvm"
+        echo "SILICA_REQUIRE_KVM=1" >>"$GITHUB_ENV"
     # The workflows' checker (tests/workflows_parse.sh), a release pinned by
     # its checksum.
     - shell: bash
@@ -124,7 +138,6 @@ runs:
       working-directory: ${{ steps.ws.outputs.ws }}
       env:
         REPO: ${{ inputs.repo }}
-        PART: ${{ inputs.part }}
         BRANCH: ${{ github.head_ref || github.ref_name }}
       run: |
         set -euo pipefail
@@ -165,11 +178,7 @@ runs:
         ./os/tools/sync.sh
         tc=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' kernel/rust-toolchain.toml)
         rustup toolchain install "$tc" --profile minimal --component rust-src,clippy,rustfmt,miri,llvm-tools
-        if [[ "$PART" == shard* || "$PART" == nightly-amd64 ]]; then
-          sudo -n -E -u "$(id -un)" -g kvm -- env PATH="$PATH" SILICA_REQUIRE_KVM=1 ./tools/init.sh
-        else
-          ./tools/init.sh
-        fi
+        ./tools/init.sh
     # The build cache is restored here and saved (on main, or by a run that
     # did not pass) by the calling workflow's last step (`cache-key`),
     # under a key of its run: a key of the lock files alone was saved once and

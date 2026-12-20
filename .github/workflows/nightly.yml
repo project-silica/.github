@@ -31,8 +31,7 @@ jobs:
             sudo setfacl -m "u:$(id -un):rw" /dev/vhost-net
           fi
           for device in /dev/kvm /dev/vhost-net; do
-            if [ ! -c "$device" ] ||
-               ! sudo -n -u "$(id -un)" -g kvm -- bash -c 'test -r "$1" && test -w "$1"' bash "$device"; then
+            if [ ! -c "$device" ] || [ ! -r "$device" ] || [ ! -w "$device" ]; then
               echo "::error::QEMU needs read and write access to $device"
               exit 1
             fi
@@ -41,8 +40,7 @@ jobs:
         working-directory: ${{ steps.setup.outputs.ws }}
         run: |
           set -o pipefail
-          sudo -n -E -u "$(id -un)" -g kvm -- env PATH="$PATH" SILICA_REQUIRE_KVM=1 \
-            ./tools/test.sh --full --only guests --only tools 2>&1 | tee "$RUNNER_TEMP/test.out" || { grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
+          ./tools/test.sh --full --only guests --only tools 2>&1 | tee "$RUNNER_TEMP/test.out" || { grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
