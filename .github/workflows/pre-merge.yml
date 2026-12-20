@@ -207,7 +207,8 @@ jobs:
           # Leave headroom inside the 10-minute job for setup (~60 s) and cache
           # save (~15 s) so a cold shared-crate build finishes cleanly instead
           # of flaking on an artificial cliff.
-          timeout --kill-after=5 480 ./tools/test.sh --fast --repo "$REPO" 2>&1 | tee "$RUNNER_TEMP/test.out" || {
+          timeout --kill-after=5 480 sudo -n -E -u "$(id -un)" -g kvm -- env PATH="$PATH" SILICA_REQUIRE_KVM=1 \
+            ./tools/test.sh --fast --repo "$REPO" 2>&1 | tee "$RUNNER_TEMP/test.out" || {
             rc=$?
             [ "$rc" != 124 ] || echo "::error::the fast tier ran out of its 480 s"
             grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/" || true

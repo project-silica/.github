@@ -59,22 +59,7 @@ runs:
         sudo apt-get install -y -qq "${net[@]}" -o "Dir::Cache::Archives=$a" acl jq qemu-system-x86 qemu-system-gui qemu-system-arm ovmf qemu-efi-aarch64 mtools socat swtpm dosfstools exfatprogs e2fsprogs xorriso clang >/dev/null
         sudo chown -R "$(id -un)" "$a"
         echo "setup: packages in $((SECONDS - t1)) s ($(ls "$a"/*.deb 2>/dev/null | wc -l) kept)"
-        if [ -c /dev/kvm ]; then
-          # KVM emits change events when VMs open and close. Seat ACL
-          # management on this headless runner removes the job user's
-          # grant on the first change. Exclude only this device from
-          # uaccess before 73-seat-late.rules and keep its owner and group.
-          sudo install -d /run/udev/rules.d
-          echo 'SUBSYSTEM=="misc", KERNEL=="kvm", TAG-="uaccess"' |
-            sudo tee /run/udev/rules.d/72-silica-kvm.rules >/dev/null
-          sudo udevadm verify /run/udev/rules.d/72-silica-kvm.rules
-          sudo udevadm control --reload
-          sudo udevadm trigger --action=change --settle /dev/kvm
-          sudo setfacl -m "u:$(id -u):rw" /dev/kvm
-          test -r /dev/kvm && test -w /dev/kvm || { echo "::error::runner cannot use /dev/kvm"; exit 1; }
-          echo "SILICA_REQUIRE_KVM=1" >>"$GITHUB_ENV"
-        fi
-        echo "setup: $(nproc) processors, $(awk '/^MemTotal:/ { print int($2 / 1048576) }' /proc/meminfo) GiB, KVM $([ -w /dev/kvm ] && echo yes || echo no), user service manager $(systemctl --user show-environment >/dev/null 2>&1 && echo yes || echo no)"
+        echo "setup: $(nproc) processors, $(awk '/^MemTotal:/ { print int($2 / 1048576) }' /proc/meminfo) GiB, user service manager $(systemctl --user show-environment >/dev/null 2>&1 && echo yes || echo no)"
         # The tools put themselves in a memory cgroup of their own where
         # there is a user service manager, capped at what a desktop can
         # spare (lib/common.sh); a runner is a machine of its own, and
@@ -82,19 +67,29 @@ runs:
         # there without a word 10 s in.
         echo "SILICA_CONTAINED=1" >>"$GITHUB_ENV"
     - name: Check KVM access across VM lifetimes
-      if: inputs.part == 'nightly-amd64' || (inputs.repo == '.github' && inputs.part == 'shard1')
+      if: inputs.part == 'nightly-amd64' || startsWith(inputs.part, 'shard')
       shell: bash
       run: |
         set -euo pipefail
-        # Creating and destroying a VM emits device change events. A grant
-        # that only works for the first VM cannot run the guest matrix.
-        for vm in 1 2; do
-          echo "setup: opening KVM machine $vm"
-          qemu-system-amd64 -nodefaults -display none -machine q35,accel=kvm -cpu host -S -monitor stdio <<<quit
+        # Changes to /dev/kvm can remove a named ACL while a guest is
+        # running. Use the owning group only for guest commands. Never
+        # change the device, seat rules or the runner account.
+        runner=(sudo -n -u "$(id -un)" -g kvm --)
+        test "$(id -u)" != 0
+        test "$("${runner[@]}" id -u)" = "$(id -u)"
+        test "$("${runner[@]}" id -g)" = "$(stat -c %g /dev/kvm)"
+        # Exercise overlapping opens and a subsequent open after the
+        # devices settle. Every child must have run successfully.
+        for count in 4 1; do
+          pids=()
+          for ((i=0; i<count; i++)); do
+            "${runner[@]}" qemu-system-amd64 -nodefaults -display none -machine q35,accel=kvm -cpu host -S -monitor stdio <<<quit &
+            pids+=("$!")
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
           sudo udevadm settle --timeout=10
-          getfacl -p /dev/kvm
-          test -r /dev/kvm && test -w /dev/kvm || { echo "::error::lost KVM after machine $vm"; exit 1; }
         done
+        echo "setup: KVM verified as $(id -un) with group kvm"
     # The workflows' checker (tests/workflows_parse.sh), a release pinned by
     # its checksum.
     - shell: bash
@@ -129,6 +124,7 @@ runs:
       working-directory: ${{ steps.ws.outputs.ws }}
       env:
         REPO: ${{ inputs.repo }}
+        PART: ${{ inputs.part }}
         BRANCH: ${{ github.head_ref || github.ref_name }}
       run: |
         set -euo pipefail
@@ -169,7 +165,11 @@ runs:
         ./os/tools/sync.sh
         tc=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' kernel/rust-toolchain.toml)
         rustup toolchain install "$tc" --profile minimal --component rust-src,clippy,rustfmt,miri,llvm-tools
-        ./tools/init.sh
+        if [[ "$PART" == shard* || "$PART" == nightly-amd64 ]]; then
+          sudo -n -E -u "$(id -un)" -g kvm -- env PATH="$PATH" SILICA_REQUIRE_KVM=1 ./tools/init.sh
+        else
+          ./tools/init.sh
+        fi
     # The build cache is restored here and saved (on main, or by a run that
     # did not pass) by the calling workflow's last step (`cache-key`),
     # under a key of its run: a key of the lock files alone was saved once and
