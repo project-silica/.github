@@ -103,13 +103,21 @@ jobs:
             label: os
             id: os
           - repo: system
-            shard: '1/2'
-            label: system 1/2
+            shard: '1/4'
+            label: system 1/4
             id: system-1
           - repo: system
-            shard: '2/2'
-            label: system 2/2
+            shard: '2/4'
+            label: system 2/4
             id: system-2
+          - repo: system
+            shard: '3/4'
+            label: system 3/4
+            id: system-3
+          - repo: system
+            shard: '4/4'
+            label: system 4/4
+            id: system-4
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     steps:
@@ -128,6 +136,8 @@ jobs:
         run: command -v cargo-fuzz >/dev/null 2>&1 || cargo +stable install --locked --version 0.13.2 cargo-fuzz
       - name: Fuzz ${{ matrix.label }} (10 min/target)
         working-directory: ${{ steps.setup.outputs.ws }}
+        env:
+          SILICA_FUZZ_JOBS: 2
         run: |
           set -o pipefail
           shard_args=()
