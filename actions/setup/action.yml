@@ -69,6 +69,20 @@ runs:
         # system's fast tier, building and testing at once, was killed
         # there without a word 10 s in.
         echo "SILICA_CONTAINED=1" >>"$GITHUB_ENV"
+    - name: Check KVM access across VM lifetimes
+      if: inputs.part == 'nightly-amd64' || (inputs.repo == '.github' && inputs.part == 'shard1')
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Creating and destroying a VM emits device change events. A grant
+        # that only works for the first VM cannot run the guest matrix.
+        getfacl -p /dev/kvm
+        for vm in 1 2; do
+          echo "setup: opening KVM machine $vm"
+          qemu-system-amd64 -nodefaults -display none -machine q35,accel=kvm -cpu host -S -monitor stdio <<<quit
+          sudo udevadm settle --timeout=10
+          getfacl -p /dev/kvm
+        done
     # The workflows' checker (tests/workflows_parse.sh), a release pinned by
     # its checksum.
     - shell: bash
