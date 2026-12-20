@@ -19,6 +19,23 @@ jobs:
         with:
           repo: os
           part: nightly-amd64
+      - name: Enable acceleration for the idle and TAP guests
+        run: |
+          set -euo pipefail
+          # Only this job uses vhost-net. QEMU runs as the runner and
+          # opens the device itself, even when root created the TAP.
+          if [ ! -c /dev/vhost-net ]; then
+            sudo modprobe vhost_net
+          fi
+          if [ ! -r /dev/vhost-net ] || [ ! -w /dev/vhost-net ]; then
+            sudo setfacl -m "u:$(id -un):rw" /dev/vhost-net
+          fi
+          for device in /dev/kvm /dev/vhost-net; do
+            if [ ! -c "$device" ] || [ ! -r "$device" ] || [ ! -w "$device" ]; then
+              echo "::error::QEMU needs read and write access to $device"
+              exit 1
+            fi
+          done
       - name: full amd64 & tool self-tests
         working-directory: ${{ steps.setup.outputs.ws }}
         run: |
