@@ -1,5 +1,5 @@
 # Nightly verification on os: split into independent parallel axes so each
-# signal (full x86_64 guests + tools, formal Miri/Loom/Kani,
+# signal (full amd64 guests + tools, formal Miri/Loom/Kani,
 # 10-min per-repo fuzzing, and exact instruction-count ratchets) reports
 # clearly and finishes in under an hour instead of one 6-hour serial wall.
 name: nightly
@@ -8,8 +8,8 @@ on:
 permissions:
   contents: read
 jobs:
-  full-x86_64:
-    name: full x86_64 guests & tools
+  full-amd64:
+    name: full amd64 guests & tools
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
@@ -18,8 +18,8 @@ jobs:
         uses: project-silica/.github/actions/setup@main
         with:
           repo: os
-          part: nightly-x86_64
-      - name: full x86_64 & tool self-tests
+          part: nightly-amd64
+      - name: full amd64 & tool self-tests
         working-directory: ${{ steps.setup.outputs.ws }}
         run: |
           set -o pipefail
@@ -27,7 +27,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: logs-nightly-x86_64
+          name: logs-nightly-amd64
           path: |
             ${{ steps.setup.outputs.ws }}/target/logs
             ${{ steps.setup.outputs.ws }}/target/runs/test.*/units.tsv
@@ -171,14 +171,14 @@ jobs:
 
   nightly:
     name: nightly summary
-    needs: [full-x86_64, formal, fuzz, bench-insns]
+    needs: [full-amd64, formal, fuzz, bench-insns]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 1
     steps:
       - name: every nightly axis passed
         run: |
-          test '${{ needs.full-x86_64.result }}' = success
+          test '${{ needs.full-amd64.result }}' = success
           test '${{ needs.formal.result }}' = success
           test '${{ needs.fuzz.result }}' = success
           test '${{ needs.bench-insns.result }}' = success
