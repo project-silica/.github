@@ -177,7 +177,12 @@ runs:
         done
         ./os/tools/sync.sh
         tc=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' kernel/rust-toolchain.toml)
-        rustup toolchain install "$tc" --profile minimal --component rust-src,clippy,rustfmt,miri,llvm-tools
+        rustup toolchain install "$tc" --profile minimal --component clippy,rustfmt,llvm-tools
+        # Miri and the sanitizers of fuzzing exist in nightly Rust only.
+        nightly=$(sed -n 's/^nightly *= *"\(.*\)"/\1/p' os/manifest.toml)
+        rustup toolchain install "$nightly" --profile minimal --component rust-src,miri
+        # Silica's own compiler, C library and linker, as os pins them.
+        ./tools/toolchain.sh --prebuilt
         ./tools/init.sh
     # The build cache is restored here and saved (on main, or by a run that
     # did not pass) by the calling workflow's last step (`cache-key`),
@@ -210,7 +215,7 @@ runs:
           silica-${{ inputs.repo }}-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', '**/rust-toolchain.toml') }}-${{ inputs.part }}-
     # Cargo judges a build fresh by its sources' times, and a checkout's
     # files are all as new as the checkout, so a restored cache rebuilt
-    # every crate (and core, from a toolchain installed anew). The cache
+    # every crate (and Miri's core, from a toolchain installed anew). The cache
     # keeps each tracked file's content hash and time as the build that
     # saved it saw them: a file with the same content gets that time back,
     # a changed one keeps the checkout's and is rebuilt. The toolchain's
@@ -234,6 +239,6 @@ runs:
         fi
         cut -f1 "$cur" | tr '\n' '\0' | xargs -0 stat -c '%.9Y' >"$RUNNER_TEMP/times"
         paste "$cur" "$RUNNER_TEMP/times" >"$m"
-        src=$(cd kernel && rustc --print sysroot)/lib/rustlib/src
+        src=$(rustc "+$(sed -n 's/^nightly *= *"\(.*\)"/\1/p' os/manifest.toml)" --print sysroot)/lib/rustlib/src
         find "$src" -type f -exec touch -d @946684800 {} +
         echo "setup: $same of $(wc -l <"$cur") source files have the times the cache was built with"
