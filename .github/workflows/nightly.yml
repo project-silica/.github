@@ -152,6 +152,7 @@ jobs:
           path: |
             ${{ steps.setup.outputs.ws }}/target/fuzz/*/*/build.log
             ${{ steps.setup.outputs.ws }}/target/fuzz/*/*/run.log
+            ${{ steps.setup.outputs.ws }}/target/fuzz/*/*/crashes
       - uses: actions/cache/save@v4
         if: always() && steps.setup.outputs.cache-key != ''
         with:
