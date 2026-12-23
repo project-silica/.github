@@ -54,8 +54,14 @@ jobs:
           path: ${{ steps.setup.outputs.ws }}/target/cache
           key: ${{ steps.setup.outputs.cache-key }}
 
+  # One job each: together Miri, which takes most of the time, had half of a
+  # runner's processors, and ran out of it.
   formal:
-    name: formal (Miri, Loom, Kani)
+    name: formal (${{ matrix.axis }})
+    strategy:
+      fail-fast: false
+      matrix:
+        axis: [miri, loom, kani]
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
@@ -64,17 +70,20 @@ jobs:
         uses: project-silica/.github/actions/setup@main
         with:
           repo: os
-          part: nightly-formal
+          part: nightly-${{ matrix.axis }}
           deep: 'true'
-      - name: Miri, Loom, and Kani proofs
+      - name: ${{ matrix.axis }}
         working-directory: ${{ steps.setup.outputs.ws }}
         run: |
           set -o pipefail
-          ./tools/test.sh --deep --only formal 2>&1 | tee "$RUNNER_TEMP/test.out" || { grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
+          # Nothing runs beside it here.
+          SILICA_MIRI_JOBS=$(nproc)
+          export SILICA_MIRI_JOBS
+          ./tools/test.sh --deep --only ${{ matrix.axis }} 2>&1 | tee "$RUNNER_TEMP/test.out" || { grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: logs-nightly-formal
+          name: logs-nightly-${{ matrix.axis }}
           path: |
             ${{ steps.setup.outputs.ws }}/target/logs
             ${{ steps.setup.outputs.ws }}/target/runs/test.*/units.tsv
