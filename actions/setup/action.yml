@@ -183,6 +183,22 @@ runs:
         rustup toolchain install "$nightly" --profile minimal --component rust-src,miri
         # Silica's own compiler, C library and linker, as os pins them.
         ./tools/toolchain.sh --prebuilt
+        # The tests of that compiler and its C library, as the release has
+        # them: it is named for the workshop commit that pins its sources.
+        release=$(sed -n 's/^toolchain *= *"bootstrap-\(.*\)"/\1/p' os/manifest.toml)
+        git fetch --quiet --depth 1 origin "$release"
+        while read -r from dir; do
+          pin=$(git show "$release:bootstrap.pins" | sed -n "s/^$from //p")
+          [ -n "$pin" ] || { echo "ERROR: $release pins no $from" >&2; exit 1; }
+          git init --quiet "$from"
+          git -C "$from" sparse-checkout set "$dir"
+          git -C "$from" fetch --quiet --depth 1 --filter=blob:none "https://github.com/project-silica/$from" "$pin"
+          git -C "$from" checkout --quiet FETCH_HEAD
+          test -d "$from/$dir"
+        done <<'EOF'
+        mlibc tests/silica
+        llvm-project silica/cmake
+        EOF
         ./tools/init.sh
     # The build cache is restored here and saved (on main, or by a run that
     # did not pass) by the calling workflow's last step (`cache-key`),
