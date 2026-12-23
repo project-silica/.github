@@ -26,7 +26,9 @@ runs:
   steps:
     - id: ws
       shell: bash
-      run: echo "ws=$RUNNER_TEMP/workshop" >>"$GITHUB_OUTPUT"
+      run: |
+        echo "ws=$RUNNER_TEMP/workshop" >>"$GITHUB_OUTPUT"
+        echo "image=${ImageVersion:-none}" >>"$GITHUB_OUTPUT"
     - uses: actions/checkout@v4
       with:
         repository: project-silica/workshop
@@ -36,29 +38,39 @@ runs:
     # before), and the check was cancelled.
     - uses: actions/cache@v4
       with:
-        path: ${{ runner.temp }}/apt-archives
-        key: apt-${{ runner.os }}-qemu-v4
+        path: /var/tmp/apt
+        key: apt-${{ runner.os }}-qemu-v5-${{ steps.ws.outputs.image }}
     - shell: bash
       run: |
         set -euo pipefail
         mv _workshop "${{ steps.ws.outputs.ws }}"
-        t0=$SECONDS
-        a="$RUNNER_TEMP/apt-archives"
-        mkdir -p "$a/partial"
-        net=(-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+        # The packages and the index that names them, kept together for one
+        # version of the runner's image. From these alone the installation
+        # is whole or fails at once. Only then is the network asked: the
+        # index took between 5 and 54 s (2026-12-23) of a 10-minute job. The
+        # image's own index is no help: a stale one fetched from mirrors for
+        # 205 s (2026-11-23).
+        a=/var/tmp/apt
+        sudo mkdir -p "$a/archives/partial" "$a/lists/partial"
+        net=(-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20
+             -o "Dir::Cache::Archives=$a/archives" -o "Dir::State::Lists=$a/lists")
         # Only Ubuntu's archive, which holds every package below: the
         # runner image's other sources (Microsoft's, 2026-11-27: 403 and
         # "no longer signed") failed the update, and with it the run.
         sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu*' -delete
-        # The index every time (skipping it, 2026-11-23, made a stale one
-        # fetch from mirrors for 205 s), the packages from the cache where
-        # they are kept: each phase says how long it took.
-        sudo apt-get update -qq "${net[@]}"
-        echo "setup: package index in $((SECONDS - t0)) s"
-        t1=$SECONDS
-        sudo apt-get install -y -qq "${net[@]}" -o "Dir::Cache::Archives=$a" acl jq qemu-system-x86 qemu-system-gui qemu-system-arm ovmf qemu-efi-aarch64 mtools socat swtpm dosfstools exfatprogs e2fsprogs xorriso clang >/dev/null
+        packages() {
+          sudo apt-get install -y -qq "${net[@]}" "$@" acl jq qemu-system-x86 qemu-system-gui qemu-system-arm ovmf qemu-efi-aarch64 mtools socat swtpm dosfstools exfatprogs e2fsprogs xorriso clang >/dev/null
+        }
+        t0=$SECONDS
+        if [ -n "$(ls "$a"/archives/*.deb 2>/dev/null)" ] && packages --no-download; then from="those kept"
+        else
+          sudo apt-get update -qq "${net[@]}"
+          echo "setup: package index in $((SECONDS - t0)) s"
+          packages
+          from="the archive"
+        fi
         sudo chown -R "$(id -un)" "$a"
-        echo "setup: packages in $((SECONDS - t1)) s ($(ls "$a"/*.deb 2>/dev/null | wc -l) kept)"
+        echo "setup: packages from $from in $((SECONDS - t0)) s ($(ls "$a"/archives/*.deb 2>/dev/null | wc -l) kept)"
         echo "setup: $(nproc) processors ($(sed -n "s/^model name[[:space:]]*: //p" /proc/cpuinfo | sort -u)), $(awk '/^MemTotal:/ { print int($2 / 1048576) }' /proc/meminfo) GiB, user service manager $(systemctl --user show-environment >/dev/null 2>&1 && echo yes || echo no)"
         # The tools put themselves in a memory cgroup of their own where
         # there is a user service manager, capped at what a desktop can
