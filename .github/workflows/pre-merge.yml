@@ -144,13 +144,13 @@ jobs:
           [ "$fail" = 0 ] && echo "DOCS-INVARIANTS: OK"
           exit "$fail"
   fast:
-    name: fast tier ${{ matrix.shard }}/4
+    name: fast tier ${{ matrix.shard }}/5
     needs: changes
     if: needs.changes.outputs.docs != 'true'
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
@@ -175,7 +175,7 @@ jobs:
         working-directory: ${{ runner.temp }}/workshop
         env:
           REPO: ${{ inputs.repo }}
-          SILICA_SHARD: ${{ matrix.shard }}/4
+          SILICA_SHARD: ${{ matrix.shard }}/5
           SILICA_CHANGED_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -o pipefail
