@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Exercise the nightly selections against the workshop's actual target list.
-# An identical sorted list (including multiplicity) proves no target is lost
-# or repeated. Leave time to compile on a cold hosted runner.
 set -euo pipefail
 export LC_ALL=C
 root=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd -P)
@@ -29,8 +26,6 @@ while read -r repo quoted; do
   [ -n "$ids" ] || continue
   selected+="$ids"$'\n'
   count=$(wc -l <<<"$ids")
-  # Four hosted processors, two libFuzzer workers. Keep a third of
-  # the job for setup, cold compilation, corpus replay and artifacts.
   rounds=$(((count + workers - 1) / workers))
   echo "nightly-fuzz: ${args[*]}: $count targets in $rounds rounds"
   if ((rounds * seconds > minutes * 60 * 2 / 3)); then

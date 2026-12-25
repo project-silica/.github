@@ -1,0 +1,38 @@
+name: rules
+on:
+  workflow_call:
+    inputs:
+      paths:
+        type: string
+        default: ''
+      rules:
+        type: string
+        default: comments interpreters
+permissions:
+  contents: read
+jobs:
+  rules:
+    name: no comments, no other interpreter
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: checked
+      - uses: actions/checkout@v4
+        with:
+          repository: project-silica/os
+          path: os
+          sparse-checkout: host-tools/src
+      - env:
+          PATHS: ${{ inputs.paths }}
+          RULES: ${{ inputs.rules }}
+        shell: bash
+        run: |
+          rustc --edition 2024 -O -o rules os/host-tools/src/rules.rs
+          read -ra paths <<<"$PATHS"
+          fail=0
+          for rule in $RULES; do
+            ./rules "$rule" checked "${paths[@]}" | sed "s|^|::error::$rule: |" || fail=1
+          done
+          exit "$fail"
