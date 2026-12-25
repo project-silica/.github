@@ -61,7 +61,7 @@ runs:
         echo "setup: $(nproc) processors ($(sed -n "s/^model name[[:space:]]*: //p" /proc/cpuinfo | sort -u)), $(awk '/^MemTotal:/ { print int($2 / 1048576) }' /proc/meminfo) GiB, user service manager $(systemctl --user show-environment >/dev/null 2>&1 && echo yes || echo no)"
         echo "SILICA_CONTAINED=1" >>"$GITHUB_ENV"
     - name: Check KVM access across VM lifetimes
-      if: inputs.part == 'nightly-amd64' || startsWith(inputs.part, 'shard')
+      if: inputs.part == 'nightly-amd64' || inputs.part == 'nightly-tools' || startsWith(inputs.part, 'shard')
       shell: bash
       run: |
         set -euo pipefail
