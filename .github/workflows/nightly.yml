@@ -5,7 +5,15 @@ permissions:
   contents: read
 jobs:
   full-amd64:
-    name: full amd64 guests & tools
+    name: full amd64 (${{ matrix.axis }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - axis: guests
+            part: nightly-amd64
+          - axis: tools
+            part: nightly-tools
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
@@ -14,7 +22,7 @@ jobs:
         uses: project-silica/.github/actions/setup@main
         with:
           repo: os
-          part: nightly-amd64
+          part: ${{ matrix.part }}
       - name: Enable acceleration for the idle and TAP guests
         run: |
           set -euo pipefail
@@ -30,15 +38,15 @@ jobs:
               exit 1
             fi
           done
-      - name: full amd64 & tool self-tests
+      - name: full amd64 ${{ matrix.axis }}
         working-directory: ${{ steps.setup.outputs.ws }}
         run: |
           set -o pipefail
-          ./tools/test.sh --full --only guests --only tools 2>&1 | tee "$RUNNER_TEMP/test.out" || { grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
+          ./tools/test.sh --full --only ${{ matrix.axis }} 2>&1 | tee "$RUNNER_TEMP/test.out" || { grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: logs-nightly-amd64
+          name: logs-${{ matrix.part }}
           path: |
             ${{ steps.setup.outputs.ws }}/target/logs
             ${{ steps.setup.outputs.ws }}/target/runs/test.*/units.tsv
