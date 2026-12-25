@@ -11,6 +11,9 @@ inputs:
   part:
     description: Which of a run's jobs this is (a shard), when its jobs build different things
     default: 'all'
+  branch:
+    description: The branch to take the other repositories from, where they have it; else os's pins
+    default: ''
   deep:
     description: Install the host verifier for the deep tier
     default: 'false'
@@ -150,7 +153,7 @@ runs:
       working-directory: ${{ steps.ws.outputs.ws }}
       env:
         REPO: ${{ inputs.repo }}
-        BRANCH: ${{ github.head_ref || github.ref_name }}
+        BRANCH: ${{ inputs.branch || github.head_ref || github.ref_name }}
       run: |
         set -euo pipefail
         repo="$REPO"

@@ -21,6 +21,7 @@ jobs:
     timeout-minutes: 2
     outputs:
       docs: ${{ steps.paths.outputs.docs }}
+      branch: ${{ steps.branch.outputs.branch }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,6 +37,24 @@ jobs:
             [ -n "$changed" ] && ! grep -qvE '\.md$|^LICENSE' <<<"$changed" && docs=true
           fi
           echo "docs=$docs" >>"$GITHUB_OUTPUT"
+      # The branch whose namesakes in the other repositories belong to what
+      # is checked. A change of several repositories merges one at a time,
+      # os with its pins last, so main is checked with the branches it was
+      # merged with: beside os's main it met the os and the compiler from
+      # before the change (kernel and system, 2026-12-23 and 12-25). Os's
+      # own main pins what it needs.
+      - id: branch
+        shell: bash
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ inputs.repo }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = push ] && [ "$REPO" != os ]; then
+            BRANCH=$(git log -1 --format=%s | sed -n 's,^Merge pull request #[0-9]* from project-silica/,,p')
+          fi
+          echo "branch=$BRANCH" >>"$GITHUB_OUTPUT"
   docs-check:
     name: docs & invariants
     needs: changes
@@ -48,7 +67,7 @@ jobs:
         env:
           SILICA_CONTAINED: '1'
           REPO: ${{ inputs.repo }}
-          BRANCH: ${{ github.head_ref || github.ref_name }}
+          BRANCH: ${{ needs.changes.outputs.branch }}
         run: |
           set -euo pipefail
           ws="$RUNNER_TEMP/workshop"
@@ -188,12 +207,14 @@ jobs:
         with:
           repo: ${{ inputs.repo }}
           part: shard${{ matrix.shard }}
+          branch: ${{ needs.changes.outputs.branch }}
       - id: setup-self
         if: inputs.repo == '.github'
         uses: ./actions/setup
         with:
           repo: ${{ inputs.repo }}
           part: shard${{ matrix.shard }}
+          branch: ${{ needs.changes.outputs.branch }}
       - name: fast tier
         working-directory: ${{ runner.temp }}/workshop
         env:
