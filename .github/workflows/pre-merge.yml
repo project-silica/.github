@@ -1,10 +1,3 @@
-# Pre-merge check: blocks merge. A cheap `changes` job routes docs-only PRs to
-# a fast `docs-check` job (doc budgets, retired specs, unsafe allowlist, and
-# no-interpreter invariants) instead of skipping all checks. Otherwise the fast
-# tier runs across four parallel shards (`tools/test.sh --fast` with
-# SILICA_SHARD, plus impact-scoped PR guests via SILICA_CHANGED_BASE, and
-# dependency direction + doc checks on shard 1); `pre-merge` is the required
-# branch check.
 name: pre-merge
 on:
   workflow_call:
@@ -37,12 +30,6 @@ jobs:
             [ -n "$changed" ] && ! grep -qvE '\.md$|^LICENSE' <<<"$changed" && docs=true
           fi
           echo "docs=$docs" >>"$GITHUB_OUTPUT"
-      # The branch whose namesakes in the other repositories belong to what
-      # is checked. A change of several repositories merges one at a time,
-      # os with its pins last, so main is checked with the branches it was
-      # merged with: beside os's main it met the os and the compiler from
-      # before the change (kernel and system, 2026-12-23 and 12-25). Os's
-      # own main pins what it needs.
       - id: branch
         shell: bash
         env:
@@ -108,7 +95,7 @@ jobs:
         env:
           SILICA_CONTAINED: '1'
         run: ./tools/check-docs.sh
-      - name: Unsafe allowlist & no-interpreter invariants
+      - name: Unsafe allowlist, no comments, no other interpreter
         working-directory: ${{ runner.temp }}/workshop
         run: |
           set -euo pipefail
@@ -119,7 +106,6 @@ jobs:
 
           fail=0
 
-          # 1. spec/UNSAFE_MODULES.md allowlist (mirrors suite_unsafe in tools/test.sh).
           table="spec/UNSAFE_MODULES.md"
           if [ ! -f "$table" ]; then
             echo "::error::no $table"
@@ -129,10 +115,9 @@ jobs:
             for r in "${repos[@]}"; do
               [ -d "$r" ] || continue
               allowed=()
-              # shellcheck disable=SC2016
               while IFS= read -r p; do
                 [ -n "$p" ] && allowed+=("$p")
-              done < <(awk -F'|' -v r="$r" '{ gsub(/ /, "", $2) } $2 == r { print $3 }' "$table" | grep -o '`[^`]*`' | tr -d '`' || true)
+              done < <(awk -F'|' -v r="$r" '{ gsub(/ /, "", $2) } $2 == r { n = split($3, p, "\140"); for (i = 2; i <= n; i += 2) print p[i] }' "$table")
               while IFS= read -r f; do
                 rel=${f#"$r"/}
                 ok=0
@@ -148,36 +133,13 @@ jobs:
             fi
           fi
 
-          # 2. No disallowed scripting files or commands (mirrors suite_no_python in tools/test.sh).
-          no_py_names='\.(py|pyc|pyo|pyw|pyi|pyz|ipynb)$|(^|/)__pycache__/'
-          no_py_text='pyth[o]n[0-9.]*'
-          skip=""
-          for r in "${repos[@]}"; do skip="$skip|${r//./\\.}"; done
-          bad_py=""
-          for r in . "${repos[@]}"; do
-            [ -d "$r" ] || continue
-            files=()
-            if [ "$r" = . ]; then
-              while IFS= read -r f; do
-                [ -n "$f" ] && files+=("$f")
-              done < <(git ls-files --cached --others --exclude-standard 2>/dev/null | grep -vE '(^|/)vendor/' | grep -vE "^(${skip#|}|tools)(/|\$)" || true)
-            else
-              while IFS= read -r f; do
-                [ -n "$f" ] && files+=("$f")
-              done < <(git -C "$r" ls-files --cached --others --exclude-standard 2>/dev/null | grep -vE '(^|/)vendor/' || true)
-            fi
-            [ "${#files[@]}" -gt 0 ] || continue
-            while IFS= read -r f; do
-              [ -n "$f" ] && bad_py="$bad_py $r/$f"
-            done < <(printf '%s\n' "${files[@]}" | grep -E "$no_py_names" || true)
-            while IFS= read -r f; do
-              [ -n "$f" ] && bad_py="$bad_py $r/$f"
-            done < <(cd "$r" && printf '%s\0' "${files[@]}" | xargs -0 -r grep -lIwE -e "$no_py_text" -- 2>/dev/null || true)
+          rustc --edition 2024 -O -o "$RUNNER_TEMP/rules" os/host-tools/src/rules.rs
+          for rule in comments interpreters; do
+            for r in . "${repos[@]}"; do
+              [ -d "$r" ] || continue
+              "$RUNNER_TEMP/rules" "$rule" "$r" | sed "s|^|::error::$rule: $r/|" || fail=1
+            done
           done
-          if [ -n "$bad_py" ]; then
-            echo "::error::disallowed interpreter files or references:$bad_py"
-            fail=1
-          fi
 
           [ "$fail" = 0 ] && echo "DOCS-INVARIANTS: OK"
           exit "$fail"
@@ -189,18 +151,12 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
-    # 26.04: its QEMU (10.2) emulates x2APIC and the TSC-deadline timer,
-    # which Silica requires; 24.04's QEMU 8.2 does neither under TCG.
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      # A change to this repository is checked with its own setup action,
-      # so a fix to the action can pass its own check; every other
-      # repository takes the one on main. Both prepare the workspace at
-      # runner.temp/workshop.
       - id: setup
         if: inputs.repo != '.github'
         uses: project-silica/.github/actions/setup@main
@@ -220,14 +176,9 @@ jobs:
         env:
           REPO: ${{ inputs.repo }}
           SILICA_SHARD: ${{ matrix.shard }}/4
-          # Only PRs scope guest selection. A missing property resolves to
-          # an empty string, so pushes and merge groups run the full tier.
           SILICA_CHANGED_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -o pipefail
-          # Leave headroom inside the 10-minute job for setup (~60 s) and cache
-          # save (~15 s) so a cold shared-crate build finishes cleanly instead
-          # of flaking on an artificial cliff.
           timeout --kill-after=5 480 ./tools/test.sh --fast --repo "$REPO" 2>&1 | tee "$RUNNER_TEMP/test.out" || {
             rc=$?
             [ "$rc" != 124 ] || echo "::error::the fast tier ran out of its 480 s"
@@ -242,10 +193,6 @@ jobs:
         if: matrix.shard == 1
         working-directory: ${{ runner.temp }}/workshop
         run: ./tools/check-docs.sh
-      # Main saves its build every run. A pull request restores main's (and
-      # keeps it the most recently used), and saves its own only when it did
-      # not pass, so a rerun continues from what it built without filling the
-      # repository's 10 GB cache budget.
       - uses: actions/cache/save@v4
         if: always() && (steps.setup.outputs.cache-key || steps.setup-self.outputs.cache-key) != '' && (github.ref == 'refs/heads/main' || failure() || cancelled())
         with:

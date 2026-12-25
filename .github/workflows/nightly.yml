@@ -1,7 +1,3 @@
-# Nightly verification on os: split into independent parallel axes so each
-# signal (full amd64 guests + tools, formal Miri/Loom/Kani,
-# 10-min per-repo fuzzing, and exact instruction-count ratchets) reports
-# clearly and finishes in under an hour instead of one 6-hour serial wall.
 name: nightly
 on:
   workflow_call:
@@ -22,8 +18,6 @@ jobs:
       - name: Enable acceleration for the idle and TAP guests
         run: |
           set -euo pipefail
-          # Only this job uses vhost-net. QEMU runs as the runner and
-          # opens the device itself, even when root created the TAP.
           if [ ! -c /dev/vhost-net ]; then
             sudo modprobe vhost_net
           fi
@@ -54,8 +48,6 @@ jobs:
           path: ${{ steps.setup.outputs.ws }}/target/cache
           key: ${{ steps.setup.outputs.cache-key }}
 
-  # One job each: together Miri, which takes most of the time, had half of a
-  # runner's processors, and ran out of it.
   formal:
     name: formal (${{ matrix.axis }})
     strategy:
@@ -76,7 +68,6 @@ jobs:
         working-directory: ${{ steps.setup.outputs.ws }}
         run: |
           set -o pipefail
-          # Nothing runs beside it here.
           SILICA_MIRI_JOBS=$(nproc)
           export SILICA_MIRI_JOBS
           ./tools/test.sh --deep --only ${{ matrix.axis }} 2>&1 | tee "$RUNNER_TEMP/test.out" || { grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/"; exit 1; }
