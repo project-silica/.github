@@ -53,7 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        axis: [miri, loom, kani]
+        axis: [miri, loom, kani, riscv64]
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:

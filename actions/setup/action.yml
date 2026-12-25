@@ -35,7 +35,7 @@ runs:
     - uses: actions/cache@v4
       with:
         path: /var/tmp/apt
-        key: apt-${{ runner.os }}-qemu-v5-${{ steps.ws.outputs.image }}
+        key: apt-${{ runner.os }}-qemu-v6-${{ steps.ws.outputs.image }}
     - shell: bash
       run: |
         set -euo pipefail
@@ -46,7 +46,7 @@ runs:
              -o "Dir::Cache::Archives=$a/archives" -o "Dir::State::Lists=$a/lists")
         sudo find /etc/apt/sources.list.d -type f ! -name 'ubuntu*' -delete
         packages() {
-          sudo apt-get install -y -qq "${net[@]}" "$@" acl jq qemu-system-x86 qemu-system-gui qemu-system-arm ovmf qemu-efi-aarch64 mtools socat swtpm dosfstools exfatprogs e2fsprogs xorriso clang >/dev/null
+          sudo apt-get install -y -qq "${net[@]}" "$@" acl jq qemu-system-x86 qemu-system-gui qemu-system-arm qemu-system-riscv ovmf qemu-efi-aarch64 qemu-efi-riscv64 mtools socat swtpm dosfstools exfatprogs e2fsprogs xorriso clang >/dev/null
         }
         t0=$SECONDS
         if [ -n "$(ls "$a"/archives/*.deb 2>/dev/null)" ] && packages --no-download; then from="those kept"
