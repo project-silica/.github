@@ -65,6 +65,34 @@ EOF
   [ "$?" = 7 ] || bad "fast tier lost the failing test status on push"
 fi
 
+# Main is checked with the branches it was merged with; a commit that came by
+# no pull request, and os's own main, with os's pins.
+step=$(awk '
+  /^      - id: branch$/ { step=1; next }
+  step && /^( {6}- | {2}[a-z])/ { exit }
+  step { print }
+' "$ROOT/.github/workflows/pre-merge.yml")
+script=${step#*'run: |'}
+grep -Fq "\${{" <<<"$script" && bad "the branch step must use a static shell script with step env inputs"
+git init -q "$TMP/merged"
+branch_of() ( # branch_of <event> <repository> <branch> <subject of the last commit>
+  cd "$TMP/merged" || exit 1
+  git -c user.name=t -c user.email=t@localhost commit -q --allow-empty -m "$4"
+  : >"$TMP/branch.out"
+  env EVENT="$1" REPO="$2" BRANCH="$3" GITHUB_OUTPUT="$TMP/branch.out" bash -e -c "$script" &&
+    sed -n 's/^branch=//p' "$TMP/branch.out"
+)
+merge='Merge pull request #7 from project-silica/a-change'
+while IFS='|' read -r event repo branch subject want; do
+  got=$(branch_of "$event" "$repo" "$branch" "$subject") && [ "$got" = "$want" ] ||
+    bad "$event of $repo on $branch ($subject) takes the others from '$got', not '$want'"
+done <<EOF
+push|kernel|main|$merge|a-change
+push|kernel|main|A commit of its own|
+push|os|main|$merge|main
+pull_request|kernel|b-change|$merge|b-change
+EOF
+
 for a in "$ROOT"/actions/*/; do
   a=$(basename "$a")
   grep -qE "uses: \\./actions/$a\$" "$TMP"/real/.github/workflows/*.yml || bad "actions/$a is used by no workflow, so nothing checks it"
