@@ -22,8 +22,21 @@ echo "\$*" >args
 [ ! -d os ] || git -C os cat-file -e $pin
 EOF
 chmod +x "$TMP/org/workshop/bootstrap.sh"
-printf '[repos.os]\ngroup = "core"\n\n[repos.".github"]\npath = "ci"\n' >"$TMP/org/workshop/workspace.toml"; save workshop first
 new .github; save .github one
+new fork; save fork old; save fork pinned; at=$(git -C "$TMP/org/fork" rev-parse HEAD); save fork later
+git -C "$TMP/org/fork" config uploadpack.allowAnySHA1InWant true
+cat >"$TMP/org/workshop/workspace.toml" <<EOF
+[repos.os]
+group = "core"
+
+[repos.".github"]
+path = "ci"
+
+[repos.fork]
+commit = "$at"
+upstream = "https://upstream.invalid/fork"
+EOF
+save workshop first
 git -C "$TMP/org/workshop" checkout -q -b both; echo both >"$TMP/org/workshop/which"; save workshop both
 git -C "$TMP/org/workshop" checkout -q main
 
@@ -44,10 +57,32 @@ assemble os main --depth=1 both || bad "both: $(tail -n 2 "$TMP/run/out")"
 [ -f "$TMP/run/ws/which" ] || bad "the workshop's branch of the same name is not taken"
 assemble .github main --depth=1 main || bad ".github: $(tail -n 2 "$TMP/run/out")"
 [ -d "$TMP/run/ws/ci/.git" ] && [ ! -e "$TMP/run/ws/.github" ] || bad "a repository is not where the workspace says it is cloned"
+ALONE=true assemble fork main --depth=1 main || bad "fork: $(tail -n 2 "$TMP/run/out")"
+[ "$(git -C "$TMP/run/ws/fork" rev-parse HEAD)" = "$(git -C "$TMP/org/fork" rev-parse main)" ] || bad "fork: another commit is tested"
+git -C "$TMP/run/ws/fork" cat-file -e "$at" 2>/dev/null || bad "fork: its pin is not fetched"
+! git -C "$TMP/run/ws/fork" cat-file -e "$at^" 2>/dev/null || bad "fork: the history of its upstream is fetched"
 assemble workshop both --depth=1 both || bad "workshop: $(tail -n 2 "$TMP/run/out")"
 [ -f "$TMP/run/ws/which" ] || bad "a change to the workshop is not what is tested"
 ALONE=true assemble os main --depth=1 both || bad "alone: $(tail -n 2 "$TMP/run/out")"
 [ "$(cat "$TMP/run/ws/args" 2>/dev/null)" = "--branch both --run sync --branch both os" ] || bad "alone: more than the repository and what it needs is fetched"
+
+rm -rf "$TMP/run"; git clone -q "$org/workshop" "$TMP/run/ws"
+for repo in mlibc llvm-project; do
+  new $repo; mkdir -p "$TMP/org/$repo/tests/silica" "$TMP/org/$repo/silica/cmake"
+  touch "$TMP/org/$repo/tests/silica/a" "$TMP/org/$repo/silica/cmake/a"; save $repo released
+  echo "$repo $(git -C "$TMP/org/$repo" rev-parse HEAD)" >>"$TMP/org/workshop/bootstrap.pins"
+  git -C "$TMP/org/$repo" config uploadpack.allowAnySHA1InWant true
+  save $repo later
+done
+git -C "$TMP/org/workshop" rm -q workspace.toml; save workshop "the release"
+echo "toolchain = \"bootstrap-$(git -C "$TMP/org/workshop" rev-parse HEAD)\"" >"$TMP/run/ws/workspace.toml"
+mkdir -p "$TMP/run/ws/os/tools" "$TMP/run/ws/mlibc"; printf '#!/bin/sh\necho "$*" >asked\n' >"$TMP/run/ws/os/tools/toolchain.sh"
+chmod +x "$TMP/run/ws/os/tools/toolchain.sh"
+WS="$TMP/run/ws" SILICA_ORG="$org" bash "$ROOT/actions/workspace/compiler.sh" >"$TMP/run/out" 2>&1 || bad "compiler: $(tail -n 2 "$TMP/run/out")"
+[ "$(cat "$TMP/run/ws/asked" 2>/dev/null)" = --prebuilt ] || bad "compiler: the published one is not installed"
+[ -f "$TMP/run/ws/llvm-project/silica/cmake/a" ] && [ ! -e "$TMP/run/ws/llvm-project/tests" ] || bad "compiler: more or less than its part of llvm-project is there"
+[ "$(git -C "$TMP/run/ws/llvm-project" rev-parse HEAD 2>/dev/null)" = "$(git -C "$TMP/org/llvm-project" rev-parse HEAD~)" ] || bad "compiler: another commit than the release was built from"
+[ -z "$(ls -A "$TMP/run/ws/mlibc")" ] || bad "compiler: a repository that is there is touched"
 
 [ $fails = 0 ] && echo "WORKSPACE: OK"
 [ $fails = 0 ]

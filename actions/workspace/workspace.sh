@@ -11,10 +11,13 @@ else
   [ -z "$found" ] || from=$branch
   git clone --quiet --branch "$from" "$org/workshop" "$WS"
   echo "workspace: workshop from its branch $from"
-  at=$(awk -v repo="$REPO" '/^\[/ { gsub(/^\[repos\.|"|\]$/, ""); here = $0 == repo } here && $1 == "path" { gsub(/"/, "", $3); print $3 }' "$WS/workspace.toml")
+  listed() { awk -v repo="$REPO" -v key="$1" '/^\[/ { gsub(/^\[repos\.|"|\]$/, ""); here = $0 == repo } here && $1 == key { gsub(/"/, "", $3); print $3 }' "$WS/workspace.toml"; }
+  at=$(listed path)
   at=$WS/${at:-$REPO}
   cp -a "$GITHUB_WORKSPACE" "$at"
-  if [ "$(git -C "$at" rev-parse --is-shallow-repository)" = true ]; then
+  if [ -n "$(listed upstream)" ]; then
+    git -C "$at" fetch --quiet --no-tags --depth=1 origin "$(listed commit)"
+  elif [ "$(git -C "$at" rev-parse --is-shallow-repository)" = true ]; then
     git -C "$at" fetch --quiet --unshallow --no-tags origin "+refs/heads/*:refs/remotes/origin/*"
   fi
 fi

@@ -15,14 +15,18 @@ jobs:
     name: no comments, no other interpreter
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    env:
+      WS: ${{ github.workspace }}/../alone
+      REPO: ${{ github.event.repository.name }}
     steps:
       - uses: actions/checkout@v4
+      - uses: project-silica/.github/actions/workspace@main
         with:
-          repository: project-silica/workshop
-      - uses: actions/checkout@v4
-        with:
-          path: ${{ github.event.repository.name }}
-      - env:
-          REPO: ${{ github.event.repository.name }}
-        shell: bash
-        run: ./bootstrap.sh --run rules "$REPO" | sed 's/^ERROR/::error::&/'
+          repo: ${{ env.REPO }}
+          branch: ${{ github.head_ref || 'main' }}
+          ws: ${{ env.WS }}
+          alone: 'true'
+      - shell: bash
+        run: |
+          cd "$WS"
+          ./bootstrap.sh --run rules "$REPO" | sed 's/^ERROR/::error::&/'
