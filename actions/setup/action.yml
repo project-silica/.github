@@ -8,7 +8,7 @@ inputs:
     description: Which of a run's jobs this is (a shard), when its jobs build different things
     default: 'all'
   branch:
-    description: The branch to take the other repositories from, where they have it; else os's pins
+    description: The branch to take the other repositories from, where they have it; else the pins of workspace.toml
     default: ''
   deep:
     description: Install the host verifier for the deep tier
@@ -28,10 +28,6 @@ runs:
       run: |
         echo "ws=$RUNNER_TEMP/workshop" >>"$GITHUB_OUTPUT"
         echo "image=${ImageVersion:-none}" >>"$GITHUB_OUTPUT"
-    - uses: actions/checkout@v4
-      with:
-        repository: project-silica/workshop
-        path: _workshop
     - uses: actions/cache@v4
       with:
         path: /var/tmp/apt
@@ -39,7 +35,6 @@ runs:
     - shell: bash
       run: |
         set -euo pipefail
-        mv _workshop "${{ steps.ws.outputs.ws }}"
         a=/var/tmp/apt
         sudo mkdir -p "$a/archives/partial" "$a/lists/partial"
         net=(-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20
@@ -119,44 +114,21 @@ runs:
           cargo kani setup
         fi
     - shell: bash
-      working-directory: ${{ steps.ws.outputs.ws }}
       env:
         REPO: ${{ inputs.repo }}
         BRANCH: ${{ inputs.branch || github.head_ref || github.ref_name }}
+        WS: ${{ steps.ws.outputs.ws }}
+      run: '"$GITHUB_ACTION_PATH/../workspace/workspace.sh"'
+    - shell: bash
+      working-directory: ${{ steps.ws.outputs.ws }}
       run: |
         set -euo pipefail
-        repo="$REPO"
-        branch="$BRANCH"
-        same() { [ -n "$branch" ] && [ "$branch" != main ] && git ls-remote --exit-code --heads "https://github.com/project-silica/$1" "$branch" >/dev/null 2>&1; }
-        take() {
-          if same "$1"; then
-            git clone --quiet --branch "$branch" "https://github.com/project-silica/$1" "$1"
-            echo "setup: $1 from its branch $branch"
-          elif [ "$1" = os ]; then
-            git clone --quiet https://github.com/project-silica/os os
-          fi
-        }
-        if same workshop; then
-          git fetch --quiet --depth 1 origin "refs/heads/$branch"
-          git checkout --quiet FETCH_HEAD
-          echo "setup: workshop from its branch $branch"
-        fi
-        if [ "$repo" = os ]; then
-          cp -a "$GITHUB_WORKSPACE" os
-        else
-          take os
-          cp -a "$GITHUB_WORKSPACE" "$repo"
-        fi
-        for d in idl kernel system; do
-          [ "$d" = "$repo" ] || take "$d"
-        done
-        ./os/tools/sync.sh
         tc=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' kernel/rust-toolchain.toml)
         rustup toolchain install "$tc" --profile minimal --component clippy,rustfmt,llvm-tools
-        nightly=$(sed -n 's/^nightly *= *"\(.*\)"/\1/p' os/manifest.toml)
+        nightly=$(sed -n 's/^nightly *= *"\(.*\)"/\1/p' workspace.toml)
         rustup toolchain install "$nightly" --profile minimal --component rust-src,miri
         ./tools/toolchain.sh --prebuilt
-        release=$(sed -n 's/^toolchain *= *"bootstrap-\(.*\)"/\1/p' os/manifest.toml)
+        release=$(sed -n 's/^toolchain *= *"bootstrap-\(.*\)"/\1/p' workspace.toml)
         git fetch --quiet --depth 1 origin "$release"
         while read -r from dir; do
           pin=$(git show "$release:bootstrap.pins" | sed -n "s/^$from //p")
@@ -186,7 +158,7 @@ runs:
         set -euo pipefail
         m=target/cache/source-times.tsv cur=$RUNNER_TEMP/source-blobs.tsv
         mkdir -p target/cache
-        for r in . idl kernel system os; do
+        for r in . devtools idl kernel system os; do
           [ -e "$r/.git" ] || continue
           git -C "$r" ls-files -s | awk -v r="$r" '{ split($0, f, "\t"); split(f[1], a, " "); print r "/" f[2] "\t" a[2] }'
         done >"$cur"
@@ -198,6 +170,6 @@ runs:
         fi
         cut -f1 "$cur" | tr '\n' '\0' | xargs -0 stat -c '%.9Y' >"$RUNNER_TEMP/times"
         paste "$cur" "$RUNNER_TEMP/times" >"$m"
-        src=$(rustc "+$(sed -n 's/^nightly *= *"\(.*\)"/\1/p' os/manifest.toml)" --print sysroot)/lib/rustlib/src
+        src=$(rustc "+$(sed -n 's/^nightly *= *"\(.*\)"/\1/p' workspace.toml)" --print sysroot)/lib/rustlib/src
         find "$src" -type f -exec touch -d @946684800 {} +
         echo "setup: $same of $(wc -l <"$cur") source files have the times the cache was built with"

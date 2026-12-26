@@ -180,6 +180,7 @@ jobs:
           part: nightly-bench
       - name: Install the instruction counter's QEMU build headers
         working-directory: ${{ runner.temp }}
+        shell: bash
         run: |
           sudo apt-get install -y -qq libglib2.0-dev pkg-config
           if [ ! -f /usr/include/qemu-plugin.h ]; then

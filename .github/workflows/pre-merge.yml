@@ -50,98 +50,26 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - name: Assemble workspace
-        env:
-          SILICA_CONTAINED: '1'
-          REPO: ${{ inputs.repo }}
-          BRANCH: ${{ needs.changes.outputs.branch }}
-        run: |
-          set -euo pipefail
-          ws="$RUNNER_TEMP/workshop"
-          repo="$REPO"
-          branch="$BRANCH"
-          same() { [ -n "$branch" ] && [ "$branch" != main ] && git ls-remote --exit-code --heads "https://github.com/project-silica/$1" "$branch" >/dev/null 2>&1; }
-          take() {
-            if same "$1"; then
-              git clone --quiet --branch "$branch" "https://github.com/project-silica/$1" "$1"
-              echo "docs-check: $1 from its branch $branch"
-            elif [ "$1" = os ]; then
-              git clone --quiet https://github.com/project-silica/os os
-            fi
-          }
-          if [ "$repo" = workshop ]; then
-            cp -a "$GITHUB_WORKSPACE" "$ws"
-          elif same workshop; then
-            git clone --quiet --branch "$branch" https://github.com/project-silica/workshop "$ws"
-            echo "docs-check: workshop from its branch $branch"
-          else
-            git clone --quiet https://github.com/project-silica/workshop "$ws"
-          fi
-          cd "$ws"
-          if [ "$repo" = os ]; then
-            cp -a "$GITHUB_WORKSPACE" os
-          elif [ "$repo" != workshop ]; then
-            take os
-            cp -a "$GITHUB_WORKSPACE" "$repo"
-          else
-            take os
-          fi
-          for d in idl kernel system .github; do
-            [ "$d" = "$repo" ] || take "$d"
-          done
-          ./os/tools/sync.sh
-      - name: Docs line budgets & retired specs
+      - uses: project-silica/.github/actions/workspace@main
+        if: inputs.repo != '.github'
+        with:
+          repo: ${{ inputs.repo }}
+          branch: ${{ needs.changes.outputs.branch }}
+          ws: ${{ runner.temp }}/workshop
+      - uses: ./actions/workspace
+        if: inputs.repo == '.github'
+        with:
+          repo: ${{ inputs.repo }}
+          branch: ${{ needs.changes.outputs.branch }}
+          ws: ${{ runner.temp }}/workshop
+      - name: documents, unsafe allowlist, no comments, no other interpreter
         working-directory: ${{ runner.temp }}/workshop
-        env:
-          SILICA_CONTAINED: '1'
-        run: ./tools/check-docs.sh
-      - name: Unsafe allowlist, no comments, no other interpreter
-        working-directory: ${{ runner.temp }}/workshop
+        shell: bash
         run: |
-          set -euo pipefail
-          repos=()
-          while IFS= read -r r; do
-            [ -n "$r" ] && repos+=("$r")
-          done < <(sed -n 's/^\[repos\.\("\{0,1\}\)\([^]"]*\)\1\]$/\2/p' os/manifest.toml; echo os)
-
           fail=0
-
-          table="spec/UNSAFE_MODULES.md"
-          if [ ! -f "$table" ]; then
-            echo "::error::no $table"
-            fail=1
-          else
-            bad_unsafe=""
-            for r in "${repos[@]}"; do
-              [ -d "$r" ] || continue
-              allowed=()
-              while IFS= read -r p; do
-                [ -n "$p" ] && allowed+=("$p")
-              done < <(awk -F'|' -v r="$r" '{ gsub(/ /, "", $2) } $2 == r { n = split($3, p, "\140"); for (i = 2; i <= n; i += 2) print p[i] }' "$table")
-              while IFS= read -r f; do
-                rel=${f#"$r"/}
-                ok=0
-                for p in ${allowed[@]+"${allowed[@]}"}; do
-                  case "$rel" in "$p"*) ok=1; break ;; esac
-                done
-                [ "$ok" = 1 ] || bad_unsafe="$bad_unsafe $r/$rel"
-              done < <(grep -rlE --include='*.rs' --exclude-dir=target --exclude-dir=vendor '^[^/]*(unsafe *\{|unsafe impl)' "$r" 2>/dev/null || true)
-            done
-            if [ -n "$bad_unsafe" ]; then
-              echo "::error::unsafe code outside spec/UNSAFE_MODULES.md:$bad_unsafe"
-              fail=1
-            fi
-          fi
-
-          rustc --edition 2024 -O -o "$RUNNER_TEMP/rules" os/host-tools/src/rules.rs
-          for rule in comments interpreters; do
-            for r in . "${repos[@]}"; do
-              [ -d "$r" ] || continue
-              "$RUNNER_TEMP/rules" "$rule" "$r" | sed "s|^|::error::$rule: $r/|" || fail=1
-            done
+          for tool in check-docs check-unsafe rules; do
+            ./bootstrap.sh --run "$tool" | sed 's/^ERROR/::error::&/' || fail=1
           done
-
-          [ "$fail" = 0 ] && echo "DOCS-INVARIANTS: OK"
           exit "$fail"
   fast:
     name: fast tier ${{ matrix.shard }}/5

@@ -90,5 +90,21 @@ printf 'name: x\nruns:\n  using: composite\n  steps:\n    - run: echo a: b\n' >"
 out=$(lint "$TMP/action") && bad "a planted broken action was accepted"
 grep -q 'actions/setup' <<<"$out" || bad "a planted broken action was not rejected by name: $(head -n 1 <<<"$out")"
 
+unheard() {
+  awk '
+    function judge() { if (piped && !strict) print FILENAME ":" at ": " name }
+    FNR == 1 { judge(); piped = strict = 0 }
+    /^ *- (name|uses|run|id|env|if|shell|working-directory|with):/ || /^  [a-z-]+:$/ { judge(); piped = strict = 0; at = FNR; name = $0 }
+    /shell: bash$/ || /pipefail/ { strict = 1 }
+    /[^|]\|[^|]/ && !/^ *(- )?(run|if|key|restore-keys|path): *\|?$/ && !/\$\{\{[^}]*\|\|/ { piped = 1 }
+    END { judge() }
+  ' "$@"
+}
+lost=$(unheard "$ROOT"/.github/workflows/*.yml "$ROOT"/actions/*/action.yml)
+[ -z "$lost" ] || bad "a failure left of a pipe is lost, for want of shell: bash or pipefail: $lost"
+printf 'jobs:\n  a:\n    steps:\n      - name: deaf\n        run: false | sed s/a/b/\n      - name: hears\n        shell: bash\n        run: false | sed s/a/b/\n' >"$TMP/pipes.yml"
+lost=$(unheard "$TMP/pipes.yml")
+[ "$(wc -l <<<"$lost")" = 1 ] && grep -q deaf <<<"$lost" || bad "a planted deaf pipe was not the one found: $lost"
+
 [ $fails = 0 ] && echo "WORKFLOWS-PARSE: OK"
 [ $fails = 0 ]

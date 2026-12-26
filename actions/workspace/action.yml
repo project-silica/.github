@@ -1,0 +1,21 @@
+name: silica-workspace
+description: Every repository beside the one under test, each from the named branch where it has it and at its pin where not
+inputs:
+  repo:
+    description: Name of the repository under test
+    required: true
+  branch:
+    description: The branch to take the other repositories from, where they have it
+    default: main
+  ws:
+    description: Where the workspace goes
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        REPO: ${{ inputs.repo }}
+        BRANCH: ${{ inputs.branch }}
+        WS: ${{ inputs.ws }}
+      run: '"$GITHUB_ACTION_PATH/workspace.sh"'
