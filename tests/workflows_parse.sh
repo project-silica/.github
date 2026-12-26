@@ -40,12 +40,13 @@ EOF
   chmod +x "$TMP/probe/tools/test.sh"
   probe() (
     cd "$TMP/probe" || exit 1
-    export RUNNER_TEMP="$TMP" SILICA_SHARD=2/4 SILICA_CHANGED_BASE="$1" REPO=system PROBE_STATUS="$2"
+    export RUNNER_TEMP="$TMP" SILICA_SHARD=2/4 SILICA_CHANGED_BASE="$1" REPO="${3:-system}" PROBE_STATUS="$2"
     bash -e -c "$fast"
   )
   for base in '' 0123456789abcdef0123456789abcdef01234567; do
     out=$(probe "$base" 0) && [ "$out" = "2/4|$base|--fast --repo system" ] || bad "fast tier lost its inputs (base=$base)"
   done
+  out=$(probe '' 0 workshop) && [ "$out" = "2/4||--fast" ] || bad "a change to the workshop does not run everything: $out"
   probe '' 7 >/dev/null
   [ "$?" = 7 ] || bad "fast tier lost the failing test status on push"
 fi
