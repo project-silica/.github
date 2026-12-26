@@ -5,27 +5,41 @@ on:
       repo:
         type: string
         required: true
+      first:
+        description: What the runner needs before the tests, or tests only this repository has. Runs in its clone, beside the repositories it needs
+        type: string
+        default: ''
+      compiler:
+        description: Installs the published compiler, so that what is built for Silica is built too
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   pre-merge:
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
+    timeout-minutes: ${{ inputs.compiler && 15 || 10 }}
     env:
       WS: ${{ github.workspace }}/../alone
+      REPO: ${{ inputs.repo }}
+      BRANCH: ${{ github.head_ref || 'main' }}
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: project-silica/.github/actions/workspace@main
         with:
-          repo: ${{ inputs.repo }}
-          branch: ${{ github.head_ref || 'main' }}
+          repo: ${{ env.REPO }}
+          branch: ${{ env.BRANCH }}
           ws: ${{ env.WS }}
           alone: 'true'
+          compiler: ${{ inputs.compiler }}
+      - name: what only this repository runs
+        if: inputs.first != ''
+        working-directory: ${{ env.WS }}/${{ inputs.repo }}
+        shell: bash
+        run: ${{ inputs.first }}
       - name: everything it must hold by itself
-        env:
-          REPO: ${{ inputs.repo }}
         shell: bash
         run: |
           cd "$WS"

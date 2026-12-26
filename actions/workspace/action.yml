@@ -13,6 +13,9 @@ inputs:
   alone:
     description: "'true' for the repository and what it needs, and no other"
     default: 'false'
+  compiler:
+    description: "'true' for the published compiler for Silica, which SILICA_CARGO then names"
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -23,3 +26,11 @@ runs:
         WS: ${{ inputs.ws }}
         ALONE: ${{ inputs.alone }}
       run: '"$GITHUB_ACTION_PATH/workspace.sh"'
+    - if: inputs.compiler == 'true'
+      shell: bash
+      env:
+        BRANCH: ${{ inputs.branch }}
+        WS: ${{ inputs.ws }}
+      run: |
+        "$GITHUB_ACTION_PATH/compiler.sh"
+        echo "SILICA_CARGO=$(cd "$WS" && pwd)/os/tools/silica-cargo.sh" >>"$GITHUB_ENV"

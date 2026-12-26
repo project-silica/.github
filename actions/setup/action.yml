@@ -120,6 +120,8 @@ runs:
         WS: ${{ steps.ws.outputs.ws }}
       run: '"$GITHUB_ACTION_PATH/../workspace/workspace.sh"'
     - shell: bash
+      env:
+        WS: ${{ steps.ws.outputs.ws }}
       working-directory: ${{ steps.ws.outputs.ws }}
       run: |
         set -euo pipefail
@@ -127,26 +129,7 @@ runs:
         rustup toolchain install "$tc" --profile minimal --component clippy,rustfmt,llvm-tools
         nightly=$(sed -n 's/^nightly *= *"\(.*\)"/\1/p' workspace.toml)
         rustup toolchain install "$nightly" --profile minimal --component rust-src,miri
-        ./tools/toolchain.sh --prebuilt
-        release=$(sed -n 's/^toolchain *= *"bootstrap-\(.*\)"/\1/p' workspace.toml)
-        git fetch --quiet --depth 1 origin "$release"
-        pins() {
-          git show "$release:workspace.toml" 2>/dev/null |
-            awk -F'"' '/^\[/ { split($0, part, /[].["]+/); repo = part[3] } /^commit = / { print repo, $2 }' ||
-            git show "$release:bootstrap.pins"
-        }
-        while read -r from dir; do
-          pin=$(pins | sed -n "s/^$from //p")
-          [ -n "$pin" ] || { echo "ERROR: $release pins no $from" >&2; exit 1; }
-          git init --quiet "$from"
-          git -C "$from" sparse-checkout set "$dir"
-          git -C "$from" fetch --quiet --depth 1 --filter=blob:none "https://github.com/project-silica/$from" "$pin"
-          git -C "$from" checkout --quiet FETCH_HEAD
-          test -d "$from/$dir"
-        done <<'EOF'
-        mlibc tests/silica
-        llvm-project silica/cmake
-        EOF
+        "$GITHUB_ACTION_PATH/../workspace/compiler.sh"
         ./tools/init.sh
     - id: cache
       uses: actions/cache/restore@v4
