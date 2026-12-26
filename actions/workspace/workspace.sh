@@ -17,4 +17,6 @@ else
   fi
 fi
 cd "$WS"
-./bootstrap.sh --branch "$branch"
+only=()
+[ "${ALONE:-false}" != true ] || only=(--run sync --branch "$branch" "$REPO")
+./bootstrap.sh --branch "$branch" "${only[@]}"

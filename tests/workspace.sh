@@ -42,6 +42,8 @@ assemble os main --depth=1 both || bad "both: $(tail -n 2 "$TMP/run/out")"
 [ -f "$TMP/run/ws/which" ] || bad "the workshop's branch of the same name is not taken"
 assemble workshop both --depth=1 both || bad "workshop: $(tail -n 2 "$TMP/run/out")"
 [ -f "$TMP/run/ws/which" ] || bad "a change to the workshop is not what is tested"
+ALONE=true assemble os main --depth=1 both || bad "alone: $(tail -n 2 "$TMP/run/out")"
+[ "$(cat "$TMP/run/ws/args" 2>/dev/null)" = "--branch both --run sync --branch both os" ] || bad "alone: more than the repository and what it needs is fetched"
 
 [ $fails = 0 ] && echo "WORKSPACE: OK"
 [ $fails = 0 ]

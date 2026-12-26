@@ -5,6 +5,9 @@ on:
       repo:
         type: string
         required: true
+      shards:
+        type: string
+        default: "[1, 2, 3, 4, 5]"
 permissions:
   contents: read
 jobs:
@@ -72,13 +75,13 @@ jobs:
           done
           exit "$fail"
   fast:
-    name: fast tier ${{ matrix.shard }}/5
+    name: fast tier ${{ matrix.shard }}/${{ strategy.job-total }}
     needs: changes
     if: needs.changes.outputs.docs != 'true'
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: ${{ fromJSON(inputs.shards) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
@@ -103,11 +106,13 @@ jobs:
         working-directory: ${{ runner.temp }}/workshop
         env:
           REPO: ${{ inputs.repo }}
-          SILICA_SHARD: ${{ matrix.shard }}/5
+          SILICA_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           SILICA_CHANGED_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -o pipefail
-          timeout --kill-after=5 480 ./tools/test.sh --fast --repo "$REPO" 2>&1 | tee "$RUNNER_TEMP/test.out" || {
+          scope=(--repo "$REPO")
+          [ "$REPO" != workshop ] || scope=()
+          timeout --kill-after=5 480 ./tools/test.sh --fast "${scope[@]}" 2>&1 | tee "$RUNNER_TEMP/test.out" || {
             rc=$?
             [ "$rc" != 124 ] || echo "::error::the fast tier ran out of its 480 s"
             grep "^ERROR" "$RUNNER_TEMP/test.out" | head -30 | sed "s/^/::error::/" || true

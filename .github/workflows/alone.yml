@@ -1,0 +1,32 @@
+name: alone
+on:
+  workflow_call:
+    inputs:
+      repo:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  pre-merge:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    env:
+      WS: ${{ github.workspace }}/../alone
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: project-silica/.github/actions/workspace@main
+        with:
+          repo: ${{ inputs.repo }}
+          branch: ${{ github.head_ref || 'main' }}
+          ws: ${{ env.WS }}
+          alone: 'true'
+      - name: everything it must hold by itself
+        env:
+          REPO: ${{ inputs.repo }}
+        shell: bash
+        run: |
+          cd "$WS"
+          ./bootstrap.sh --run test "$REPO" | sed 's/^ERROR/::error::&/'
