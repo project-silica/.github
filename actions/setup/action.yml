@@ -165,16 +165,16 @@ runs:
         mkdir -p target/cache
         for r in . devtools idl kernel system os; do
           [ -e "$r/.git" ] || continue
-          git -C "$r" ls-files -s | awk -v r="$r" '{ split($0, f, "\t"); split(f[1], a, " "); print r "/" f[2] "\t" a[2] }'
+          git -C "$r" ls-tree -r -t HEAD | awk -v r="$r" '{ split($0, f, "\t"); split(f[1], a, " "); print r "/" f[2] "\t" a[3] }'
         done >"$cur"
         same=0
         if [ -f "$m" ]; then
           awk -F'\t' 'NR == FNR { t[$1 "\t" $2] = $3; next } ($1 "\t" $2) in t { print t[$1 "\t" $2] "\t" $1 }' "$m" "$cur" >"$RUNNER_TEMP/same.tsv"
-          perl -MTime::HiRes=utime -F'\t' -lane 'utime($F[0], $F[0], $F[1]) if -f $F[1] && ! -l $F[1]' "$RUNNER_TEMP/same.tsv"
+          perl -MTime::HiRes=utime -F'\t' -lane 'utime($F[0], $F[0], $F[1]) if ! -l $F[1]' "$RUNNER_TEMP/same.tsv"
           same=$(wc -l <"$RUNNER_TEMP/same.tsv")
         fi
         cut -f1 "$cur" | tr '\n' '\0' | xargs -0 stat -c '%.9Y' >"$RUNNER_TEMP/times"
         paste "$cur" "$RUNNER_TEMP/times" >"$m"
         src=$(rustc "+$(sed -n 's/^nightly *= *"\(.*\)"/\1/p' workspace.toml)" --print sysroot)/lib/rustlib/src
         find "$src" -type f -exec touch -d @946684800 {} +
-        echo "setup: $same of $(wc -l <"$cur") source files have the times the cache was built with"
+        echo "setup: $same of $(wc -l <"$cur") source files and directories have the times the cache was built with"
