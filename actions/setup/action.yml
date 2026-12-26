@@ -97,7 +97,7 @@ runs:
         mkdir -p "$HOME/.local/bin" && tar -xzf actionlint.tar.gz -C "$HOME/.local/bin" actionlint
         echo "$HOME/.local/bin" >>"$GITHUB_PATH"
     - id: kani-cache
-      if: (inputs.repo == 'kernel' && (inputs.part == 'all' || inputs.part == 'shard1')) || inputs.deep == 'true'
+      if: ((inputs.repo == 'kernel' || inputs.repo == 'workshop') && (inputs.part == 'all' || inputs.part == 'shard1')) || inputs.deep == 'true'
       uses: actions/cache@v4
       with:
         path: |
@@ -105,7 +105,7 @@ runs:
           ~/.cargo/bin/kani
           ~/.kani
         key: kani-${{ runner.os }}-0.68.0
-    - if: (inputs.repo == 'kernel' && (inputs.part == 'all' || inputs.part == 'shard1')) || inputs.deep == 'true'
+    - if: ((inputs.repo == 'kernel' || inputs.repo == 'workshop') && (inputs.part == 'all' || inputs.part == 'shard1')) || inputs.deep == 'true'
       shell: bash
       working-directory: ${{ runner.temp }}
       run: |
