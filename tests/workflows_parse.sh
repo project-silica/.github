@@ -47,6 +47,7 @@ EOF
     out=$(probe "$base" 0) && [ "$out" = "2/4|$base|--fast --repo system" ] || bad "fast tier lost its inputs (base=$base)"
   done
   out=$(probe '' 0 workshop) && [ "$out" = "2/4||--fast" ] || bad "a change to the workshop does not run everything: $out"
+  out=$(SMOKE=true probe '' 0 kernel) && [ "$out" = "2/4||--fast --repo kernel --smoke" ] || bad "a change that concerns only its repository does not run the small set: $out"
   probe '' 7 >/dev/null
   [ "$?" = 7 ] || bad "fast tier lost the failing test status on push"
 fi
@@ -76,6 +77,39 @@ push|kernel|main|A commit of its own|
 push|os|main|$merge|main
 pull_request|kernel|b-change|$merge|b-change
 EOF
+
+step=$(awk '
+  /^      - id: paths$/ { step=1; next }
+  step && /^( {6}- | {2}[a-z])/ { exit }
+  step { print }
+' "$ROOT/.github/workflows/pre-merge.yml")
+paths=${step#*'run: |'}
+grep -Fq "\${{" <<<"$paths" && bad "the paths step must use a static shell script with step env inputs"
+R=$TMP/changed
+git init -q "$R" && mkdir -p "$R/kernel" "$R/libsys"
+echo a >"$R/kernel/a.rs"; seq 50 >"$R/libsys/b.rs"; echo c >"$R/README.md"
+save() { git -C "$R" add -A && git -C "$R" -c user.name=t -c user.email=t@localhost commit -q -m "$1"; }
+save first; first=$(git -C "$R" rev-parse HEAD)
+runs() (
+  cd "$R" || exit 1
+  : >"$TMP/paths.out"
+  env BASE="$first" PULLED="${1-$first}" OWN="${2-^kernel/}" SHARDS='[1, 2, 3]' GITHUB_OUTPUT="$TMP/paths.out" bash -e -c "$paths" && paste -sd' ' "$TMP/paths.out"
+)
+is() { [ "$2" = "$3" ] || bad "$1: '$2', not '$3'"; }
+whole='docs=false smoke=false shards=[1, 2, 3]'
+is "nothing changed" "$(runs)" "$whole"
+echo b >"$R/kernel/a.rs"; echo d >"$R/README.md"; save own
+is "its own code and a document" "$(runs)" 'docs=false smoke=true shards=[1, 2]'
+is "its own code, pushed" "$(runs '')" "$whole"
+is "its own code, where nothing is named so" "$(runs "$first" '')" "$whole"
+echo x >"$R/Cargo.lock"; save unknown
+is "a file nobody named" "$(runs)" "$whole"
+git -C "$R" reset -q --hard "$first"; git -C "$R" mv libsys/b.rs kernel/b.rs; save moved
+is "code moved out of a published crate" "$(runs)" "$whole"
+git -C "$R" reset -q --hard "$first"; git -C "$R" mv libsys/b.rs libsys/b.md; save renamed
+is "code renamed to a document" "$(runs)" "$whole"
+git -C "$R" reset -q --hard "$first"; echo d >"$R/README.md"; save document
+is "a document" "$(runs)" 'docs=true smoke=true shards=[1, 2]'
 
 for a in "$ROOT"/actions/*/; do
   a=$(basename "$a")
