@@ -21,7 +21,9 @@ cat >"$TMP/org/workshop/bootstrap.sh" <<EOF
 echo "\$*" >args
 [ ! -d os ] || git -C os cat-file -e $pin
 EOF
-chmod +x "$TMP/org/workshop/bootstrap.sh"; save workshop first
+chmod +x "$TMP/org/workshop/bootstrap.sh"
+printf '[repos.os]\ngroup = "core"\n\n[repos.".github"]\npath = "ci"\n' >"$TMP/org/workshop/workspace.toml"; save workshop first
+new .github; save .github one
 git -C "$TMP/org/workshop" checkout -q -b both; echo both >"$TMP/org/workshop/which"; save workshop both
 git -C "$TMP/org/workshop" checkout -q main
 
@@ -40,6 +42,8 @@ for depth in --depth=1 --no-single-branch; do
 done
 assemble os main --depth=1 both || bad "both: $(tail -n 2 "$TMP/run/out")"
 [ -f "$TMP/run/ws/which" ] || bad "the workshop's branch of the same name is not taken"
+assemble .github main --depth=1 main || bad ".github: $(tail -n 2 "$TMP/run/out")"
+[ -d "$TMP/run/ws/ci/.git" ] && [ ! -e "$TMP/run/ws/.github" ] || bad "a repository is not where the workspace says it is cloned"
 assemble workshop both --depth=1 both || bad "workshop: $(tail -n 2 "$TMP/run/out")"
 [ -f "$TMP/run/ws/which" ] || bad "a change to the workshop is not what is tested"
 ALONE=true assemble os main --depth=1 both || bad "alone: $(tail -n 2 "$TMP/run/out")"

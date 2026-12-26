@@ -11,9 +11,11 @@ else
   [ -z "$found" ] || from=$branch
   git clone --quiet --branch "$from" "$org/workshop" "$WS"
   echo "workspace: workshop from its branch $from"
-  cp -a "$GITHUB_WORKSPACE" "$WS/$REPO"
-  if [ "$(git -C "$WS/$REPO" rev-parse --is-shallow-repository)" = true ]; then
-    git -C "$WS/$REPO" fetch --quiet --unshallow --no-tags origin "+refs/heads/*:refs/remotes/origin/*"
+  at=$(awk -v repo="$REPO" '/^\[/ { gsub(/^\[repos\.|"|\]$/, ""); here = $0 == repo } here && $1 == "path" { gsub(/"/, "", $3); print $3 }' "$WS/workspace.toml")
+  at=$WS/${at:-$REPO}
+  cp -a "$GITHUB_WORKSPACE" "$at"
+  if [ "$(git -C "$at" rev-parse --is-shallow-repository)" = true ]; then
+    git -C "$at" fetch --quiet --unshallow --no-tags origin "+refs/heads/*:refs/remotes/origin/*"
   fi
 fi
 cd "$WS"
