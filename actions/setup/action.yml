@@ -172,6 +172,10 @@ runs:
           awk -F'\t' 'NR == FNR { t[$1 "\t" $2] = $3; next } ($1 "\t" $2) in t { print t[$1 "\t" $2] "\t" $1 }' "$m" "$cur" >"$RUNNER_TEMP/same.tsv"
           perl -MTime::HiRes=utime -F'\t' -lane 'utime($F[0], $F[0], $F[1]) if ! -l $F[1]' "$RUNNER_TEMP/same.tsv"
           same=$(wc -l <"$RUNNER_TEMP/same.tsv")
+          vendored=$(awk -F'\t' 'NR == FNR { t[$1 "\t" $2]; next } $1 ~ /\/vendor\/[^\/]+$/ && !(($1 "\t" $2) in t) { print $1 "/Cargo.toml" }' "$m" "$cur" |
+            while read -r crate; do [ ! -f "$crate" ] || sed -n '/^\[package\]/,/^name/s/^name = "\(.*\)"/\1/p' "$crate"; done | sort -u | paste -sd'|')
+          [ -z "$vendored" ] || find target/cache -regextype posix-extended -regex ".*/(\.fingerprint|build)/($vendored)[-/][0-9a-f]{16}" -prune -exec rm -r {} +
+          echo "setup: vendored crates built again: ${vendored:-none}"
         fi
         cut -f1 "$cur" | tr '\n' '\0' | xargs -0 stat -c '%.9Y' >"$RUNNER_TEMP/times"
         paste "$cur" "$RUNNER_TEMP/times" >"$m"
