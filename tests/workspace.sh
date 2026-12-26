@@ -66,6 +66,24 @@ assemble workshop both --depth=1 both || bad "workshop: $(tail -n 2 "$TMP/run/ou
 ALONE=true assemble os main --depth=1 both || bad "alone: $(tail -n 2 "$TMP/run/out")"
 [ "$(cat "$TMP/run/ws/args" 2>/dev/null)" = "--branch both --run sync --branch both os" ] || bad "alone: more than the repository and what it needs is fetched"
 
+mkdir "$TMP/org/workshop/tools"
+printf '#!/bin/sh\necho "$*" >pin-args\n' >"$TMP/org/workshop/tools/pin.sh"
+chmod +x "$TMP/org/workshop/tools/pin.sh"
+save workshop "with pins"; landed=$(git -C "$TMP/org/workshop" rev-parse HEAD); save workshop later
+aside=$(git -C "$TMP/org/workshop" rev-parse both)
+REVISION=$landed assemble os main --depth=1 main || bad "revision: $(tail -n 2 "$TMP/run/out")"
+[ "$(git -C "$TMP/run/ws" rev-parse HEAD)" = "$landed" ] || bad "revision: another commit of the workshop is used"
+[ "$(cat "$TMP/run/ws/args" 2>/dev/null)" = --toolchain ] || bad "revision: not every repository is at its pin"
+[ "$(cat "$TMP/run/ws/pin-args" 2>/dev/null)" = "--group core --group toolchain --check" ] || bad "revision: the pins are not checked"
+refused() {
+  if REVISION=$1 assemble os main --depth=1 main; then bad "revision: $1 is accepted: it $2"
+  elif ! grep -q "$2" "$TMP/run/out"; then bad "revision: $1 is not refused because it $2: $(tail -n 2 "$TMP/run/out")"; fi
+}
+refused "$aside" 'is not on main'
+refused "$(printf %040d 0)" 'is not on main'
+refused main 'is not a full commit'
+refused "${landed:0:39}" 'is not a full commit'
+
 rm -rf "$TMP/run"; git clone -q "$org/workshop" "$TMP/run/ws"
 for repo in mlibc llvm-project; do
   new $repo; mkdir -p "$TMP/org/$repo/tests/silica" "$TMP/org/$repo/silica/cmake"

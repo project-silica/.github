@@ -3,6 +3,17 @@ set -euo pipefail
 : "${WS:?}" "${REPO:?}" "${GITHUB_WORKSPACE:?}"
 org=${SILICA_ORG:-https://github.com/project-silica}
 branch=${BRANCH:-main}
+if [ -n "${REVISION:-}" ]; then
+  refuse() { echo "ERROR: workspace: $*" >&2; exit 1; }
+  [[ $REVISION =~ ^[0-9a-f]{40}$ ]] || refuse "$REVISION is not a full commit"
+  git clone --quiet --branch main "$org/workshop" "$WS"
+  cd "$WS"
+  git merge-base --is-ancestor "$REVISION" refs/remotes/origin/main || refuse "$REVISION is not on main"
+  git checkout --quiet --detach "$REVISION"
+  ./bootstrap.sh --toolchain
+  ./tools/pin.sh --group core --group toolchain --check
+  exit
+fi
 if [ "$REPO" = workshop ]; then
   cp -a "$GITHUB_WORKSPACE" "$WS"
 else

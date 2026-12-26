@@ -7,6 +7,9 @@ inputs:
   branch:
     description: The branch to take the other repositories from, where they have it
     default: main
+  revision:
+    description: A commit of the workshop's main to work at instead, with every repository, a compiler's sources too, at its pin there
+    default: ''
   ws:
     description: Where the workspace goes
     required: true
@@ -23,6 +26,7 @@ runs:
       env:
         REPO: ${{ inputs.repo }}
         BRANCH: ${{ inputs.branch }}
+        REVISION: ${{ inputs.revision }}
         WS: ${{ inputs.ws }}
         ALONE: ${{ inputs.alone }}
       run: '"$GITHUB_ACTION_PATH/workspace.sh"'
