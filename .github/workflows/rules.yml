@@ -7,7 +7,7 @@ on:
         default: ''
       rules:
         type: string
-        default: comments interpreters
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -18,21 +18,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          path: checked
+          repository: project-silica/workshop
       - uses: actions/checkout@v4
         with:
-          repository: project-silica/os
-          path: os
-          sparse-checkout: host-tools/src
+          path: ${{ github.event.repository.name }}
       - env:
-          PATHS: ${{ inputs.paths }}
-          RULES: ${{ inputs.rules }}
+          REPO: ${{ github.event.repository.name }}
         shell: bash
-        run: |
-          rustc --edition 2024 -O -o rules os/host-tools/src/rules.rs
-          read -ra paths <<<"$PATHS"
-          fail=0
-          for rule in $RULES; do
-            ./rules "$rule" checked "${paths[@]}" | sed "s|^|::error::$rule: |" || fail=1
-          done
-          exit "$fail"
+        run: ./bootstrap.sh --run rules "$REPO" | sed 's/^ERROR/::error::&/'
