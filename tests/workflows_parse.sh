@@ -106,5 +106,21 @@ printf 'jobs:\n  a:\n    steps:\n      - name: deaf\n        run: false | sed s/
 lost=$(unheard "$TMP/pipes.yml")
 [ "$(wc -l <<<"$lost")" = 1 ] && grep -q deaf <<<"$lost" || bad "a planted deaf pipe was not the one found: $lost"
 
+shares() {
+  awk -v q="'" '
+    /^  [a-z0-9-]+:$/ { job = $1 }
+    $1 == "-" && NF == 3 { of = job " " $3 }
+    $1 == "shard:" {
+      gsub(q, "", $2)
+      if (split($2, s, "/") == 2) { n[of] = s[2]; has[of, s[1]]++ }
+    }
+    END { for (of in n) for (k = 1; k <= n[of]; k++) if (has[of, k] != 1) print of, k "/" n[of], has[of, k] + 0, "times" }
+  ' "$1"
+}
+lost=$(shares "$ROOT/.github/workflows/nightly.yml")
+[ -z "$lost" ] || bad "nightly.yml: a share of the work does not run once: $lost"
+printf "jobs:\\n  formal:\\n    - axis: miri\\n      shard: 1/3\\n    - axis: miri\\n      shard: 3/3\\n    - axis: loom\\n      shard: ''\\n" >"$TMP/shares.yml"
+[ "$(shares "$TMP/shares.yml")" = "formal: miri 2/3 0 times" ] || bad "a planted missing share was not found: $(shares "$TMP/shares.yml")"
+
 [ $fails = 0 ] && echo "WORKFLOWS-PARSE: OK"
 [ $fails = 0 ]

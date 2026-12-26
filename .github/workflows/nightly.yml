@@ -57,11 +57,35 @@ jobs:
           key: ${{ steps.setup.outputs.cache-key }}
 
   formal:
-    name: formal (${{ matrix.axis }})
+    name: formal (${{ matrix.label }})
     strategy:
       fail-fast: false
       matrix:
-        axis: [miri, loom, kani, riscv64]
+        include:
+          - axis: miri
+            shard: 1/3
+            label: miri 1/3
+            id: miri-1
+          - axis: miri
+            shard: 2/3
+            label: miri 2/3
+            id: miri-2
+          - axis: miri
+            shard: 3/3
+            label: miri 3/3
+            id: miri-3
+          - axis: loom
+            shard: ''
+            label: loom
+            id: loom
+          - axis: kani
+            shard: ''
+            label: kani
+            id: kani
+          - axis: riscv64
+            shard: ''
+            label: riscv64
+            id: riscv64
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
@@ -70,10 +94,12 @@ jobs:
         uses: project-silica/.github/actions/setup@main
         with:
           repo: os
-          part: nightly-${{ matrix.axis }}
+          part: nightly-${{ matrix.id }}
           deep: 'true'
-      - name: ${{ matrix.axis }}
+      - name: ${{ matrix.label }}
         working-directory: ${{ steps.setup.outputs.ws }}
+        env:
+          SILICA_SHARD: ${{ matrix.shard }}
         run: |
           set -o pipefail
           SILICA_MIRI_JOBS=$(nproc)
@@ -82,7 +108,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: logs-nightly-${{ matrix.axis }}
+          name: logs-nightly-${{ matrix.id }}
           path: |
             ${{ steps.setup.outputs.ws }}/target/logs
             ${{ steps.setup.outputs.ws }}/target/runs/test.*/units.tsv
